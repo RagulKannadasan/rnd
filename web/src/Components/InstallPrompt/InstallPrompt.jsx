@@ -18,21 +18,21 @@ const InstallPrompt = () => {
       return;
     }
 
+    const delayTimers = [];
     const handleBeforeInstallPrompt = (e) => {
-      // Prevent the mini-infobar from appearing on mobile
       e.preventDefault();
-      // Stash the event so it can be triggered later
       setDeferredPrompt(e);
-      // Show the install prompt after a delay
-      setTimeout(() => {
+      const id = setTimeout(() => {
         setShowInstallPrompt(true);
-      }, 3000); // Show after 3 seconds
+      }, 3000);
+      delayTimers.push(id);
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
 
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      delayTimers.forEach((id) => clearTimeout(id));
     };
   }, []);
 
@@ -43,15 +43,12 @@ const InstallPrompt = () => {
       // Wait for the user to respond to the prompt
       deferredPrompt.userChoice.then((choiceResult) => {
         if (choiceResult.outcome === 'accepted') {
-          console.log('User accepted the install prompt');
-          // Hide the prompt immediately after installation
           setShowInstallPrompt(false);
-        } else {
-          console.log('User dismissed the install prompt');
         }
-        // Clear the deferred prompt
         setDeferredPrompt(null);
-        // Hide the prompt
+        setShowInstallPrompt(false);
+      }).catch(() => {
+        setDeferredPrompt(null);
         setShowInstallPrompt(false);
       });
     }

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { db } from '../../firebase';
-import { doc, getDoc, updateDoc, addDoc, collection, query, where, getDocs } from 'firebase/firestore';
+import { auth, db } from '../../firebase';
+import { doc, getDoc, runTransaction, addDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import jsQR from 'jsqr';
 import { formatDate } from '../../utils/dateUtils';
 import './QRScanner.css';
@@ -23,6 +23,9 @@ const QRScanner = () => {
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
   const fileInputRef = useRef(null);
+  const scanningRef = useRef(false);
+  const scanTimeoutRef = useRef(null);
+  const rafRef = useRef(null);
 
   // Function to determine plan type based on event name
   const getPlanType = useCallback((eventName) => {
@@ -202,30 +205,40 @@ const QRScanner = () => {
     setSuccess(null);
 
     try {
-      // Validate doc function is available
-      if (typeof doc !== 'function' || typeof updateDoc !== 'function') {
-        throw new Error('Firebase functions not properly imported');
-      }
-      
       const bookingRef = doc(db, 'bookings', ticketInfo.id);
-      await updateDoc(bookingRef, {
-        status: 'used',
-        usedAt: new Date(),
-        usedBy: 'admin'
+      await runTransaction(db, async (transaction) => {
+        const snap = await transaction.get(bookingRef);
+        if (!snap.exists()) {
+          throw new Error('TICKET_NOT_FOUND');
+        }
+        const currentStatus = snap.data().status;
+        if (currentStatus === 'used') {
+          throw new Error('TICKET_ALREADY_USED');
+        }
+        if (currentStatus !== 'confirmed') {
+          throw new Error(`TICKET_INVALID_STATUS:${currentStatus || 'unknown'}`);
+        }
+        transaction.update(bookingRef, {
+          status: 'used',
+          usedAt: new Date(),
+          usedBy: (auth.currentUser && auth.currentUser.uid) || 'admin',
+        });
       });
 
-      // Update local state with additional safety checks
-      if (setTicketInfo && typeof setTicketInfo === 'function') {
-        setTicketInfo(prev => ({
-          ...prev,
-          status: 'used'
-        }));
-      }
-
+      setTicketInfo((prev) => (prev ? { ...prev, status: 'used' } : prev));
       setSuccess('Ticket marked as used successfully!');
     } catch (err) {
       console.error('Error marking ticket as used:', err);
-      setError('Failed to mark ticket as used. Please try again.');
+      if (err.message === 'TICKET_ALREADY_USED') {
+        setError('This ticket has already been checked in!');
+        setTicketInfo((prev) => (prev ? { ...prev, status: 'used' } : prev));
+      } else if (err.message === 'TICKET_NOT_FOUND') {
+        setError('Ticket not found in database.');
+      } else if (err.message && err.message.startsWith('TICKET_INVALID_STATUS:')) {
+        setError(`Ticket cannot be checked in (status: ${err.message.split(':')[1]}).`);
+      } else {
+        setError('Failed to mark ticket as used. Please try again.');
+      }
     } finally {
       setActionLoading(false);
     }
@@ -296,6 +309,7 @@ const QRScanner = () => {
 
   // Start camera for QR scanning
   const startCamera = async () => {
+    scanningRef.current = true;
     setScanning(true);
     setError(null);
     
@@ -309,13 +323,12 @@ const QRScanner = () => {
         videoRef.current.srcObject = stream;
       }
       
-      // Start scanning for QR codes after a short delay to ensure video is ready
-      setTimeout(() => {
-        scanQRCode();
+      if (scanTimeoutRef.current) clearTimeout(scanTimeoutRef.current);
+      scanTimeoutRef.current = setTimeout(() => {
+        if (scanningRef.current) scanQRCode();
       }, 500);
     } catch (err) {
       console.error('Error accessing camera:', err);
-      // Try again with default camera if environment camera is not available
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ 
           video: true
@@ -326,13 +339,14 @@ const QRScanner = () => {
           videoRef.current.srcObject = stream;
         }
         
-        // Start scanning for QR codes after a short delay to ensure video is ready
-        setTimeout(() => {
-          scanQRCode();
+        if (scanTimeoutRef.current) clearTimeout(scanTimeoutRef.current);
+        scanTimeoutRef.current = setTimeout(() => {
+          if (scanningRef.current) scanQRCode();
         }, 500);
       } catch (fallbackError) {
         console.error('Error accessing camera (fallback):', fallbackError);
         setError('Could not access camera. Please ensure you have given permission and try again.');
+        scanningRef.current = false;
         setScanning(false);
       }
     }
@@ -340,6 +354,15 @@ const QRScanner = () => {
 
   // Stop camera
   const stopCamera = () => {
+    scanningRef.current = false;
+    if (scanTimeoutRef.current) {
+      clearTimeout(scanTimeoutRef.current);
+      scanTimeoutRef.current = null;
+    }
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
     if (streamRef.current) {
       try {
         streamRef.current.getTracks().forEach(track => {
@@ -359,9 +382,9 @@ const QRScanner = () => {
 
   // Scan QR codes from camera feed
   const scanQRCode = () => {
-    if (!scanning || !videoRef.current || videoRef.current.readyState !== 4) {
-      if (scanning) {
-        requestAnimationFrame(scanQRCode);
+    if (!scanningRef.current || !videoRef.current || videoRef.current.readyState !== 4) {
+      if (scanningRef.current) {
+        rafRef.current = requestAnimationFrame(scanQRCode);
       }
       return;
     }
@@ -506,136 +529,62 @@ const QRScanner = () => {
       
       console.log('📊 Parsed data structure:', parsedData);
       
-      // Check if we have a booking ID to fetch from database
-      if (parsedData && parsedData.id) {
-        console.log('🔍 Found booking ID, fetching from database:', parsedData.id);
-        try {
-          // Add safety checks for Firebase functions
-          if (typeof doc !== 'function' || typeof getDoc !== 'function' || typeof updateDoc !== 'function') {
-            throw new Error('Firebase functions not properly imported');
-          }
-          
-          if (!db) {
-            throw new Error('Database connection not available');
-          }
-          
-          const bookingRef = doc(db, 'bookings', parsedData.id);
-          const bookingSnap = await getDoc(bookingRef);
-          
-          if (bookingSnap.exists()) {
-            const bookingData = bookingSnap.data();
-            console.log('✅ Found booking in database:', bookingData);
-            
-            const isFreeTrial = bookingData.isFreeTrial || parsedData.isFreeTrial || false;
-            const eventName = bookingData.eventName || parsedData.event || 'Unknown Event';
-            const bookingDate = bookingData.bookingDate?.toDate ? 
-              bookingData.bookingDate.toDate() : 
-              (bookingData.bookingDate || new Date());
-            const planType = getPlanType(eventName);
-            
-            setTicketInfo({
-              id: parsedData.id || 'N/A',
-              eventName: eventName,
-              eventDate: bookingData.eventDate?.toDate ? 
-                bookingData.eventDate.toDate() : 
-                (bookingData.eventDate || parsedData.date || new Date()),
-              eventTime: bookingData.eventTime || parsedData.time || 'Unknown Time',
-              eventLocation: bookingData.eventLocation || parsedData.location || 'Unknown Location',
-              userName: bookingData.userName || parsedData.user || 'Unknown User',
-              userEmail: bookingData.userEmail || parsedData.userEmail || 'Email not available',
-              phoneNumber: bookingData.phoneNumber || parsedData.phoneNumber || 'Phone not available',
-              userId: bookingData.userId || parsedData.userId || 'User ID not available',
-              eventId: bookingData.eventId || parsedData.eventId || 'Event ID not available',
-              bookingDate: bookingDate,
-              isFreeTrial: isFreeTrial,
-              status: bookingData.status || parsedData.status || 'confirmed',
-              planType: planType,
-              isBookingValid: isBookingValid(bookingDate, planType)
-            });
-            setSuccess('✅ Ticket verified successfully from database!');
-          } else {
-            console.log('⚠️ Booking not found in database, using QR code data');
-            const isFreeTrial = parsedData.isFreeTrial || false;
-            const eventName = parsedData.event || 'Unknown Event';
-            const bookingDate = parsedData.bookingDate ? new Date(parsedData.bookingDate) : new Date();
-            const planType = getPlanType(eventName);
-            
-            setTicketInfo({
-              id: parsedData.id || 'N/A',
-              eventName: eventName,
-              eventDate: parsedData.date ? new Date(parsedData.date) : new Date(),
-              eventTime: parsedData.time || 'Unknown Time',
-              eventLocation: parsedData.location || 'Location not available',
-              userName: parsedData.user || 'Unknown User',
-              userEmail: parsedData.userEmail || 'Email not available',
-              phoneNumber: parsedData.phoneNumber || 'Phone not available',
-              userId: parsedData.userId || 'User ID not available',
-              eventId: parsedData.eventId || 'Event ID not available',
-              bookingDate: bookingDate,
-              isFreeTrial: isFreeTrial,
-              status: parsedData.status || 'confirmed',
-              planType: planType,
-              isBookingValid: isBookingValid(bookingDate, planType)
-            });
-            setSuccess('✅ Ticket verified from QR code data!');
-          }
-        } catch (dbError) {
-          console.error('❌ Database error:', dbError);
-          setError('Database connection error. Using QR code data only.');
-          // Fallback to QR code data
-          const isFreeTrial = parsedData.isFreeTrial || false;
-          const eventName = parsedData.event || 'Unknown Event';
-          const bookingDate = parsedData.bookingDate ? new Date(parsedData.bookingDate) : new Date();
-          const planType = getPlanType(eventName);
-          
-          setTicketInfo({
-            id: parsedData.id || 'N/A',
-            eventName: eventName,
-            eventDate: parsedData.date ? new Date(parsedData.date) : new Date(),
-            eventTime: parsedData.time || 'Unknown Time',
-            eventLocation: parsedData.location || 'Location not available',
-            userName: parsedData.user || 'Unknown User',
-            userEmail: parsedData.userEmail || 'Email not available',
-            phoneNumber: parsedData.phoneNumber || 'Phone not available',
-            userId: parsedData.userId || 'User ID not available',
-            eventId: parsedData.eventId || 'Event ID not available',
-            bookingDate: bookingDate,
-            isFreeTrial: isFreeTrial,
-            status: parsedData.status || 'confirmed',
-            planType: planType,
-            isBookingValid: isBookingValid(bookingDate, planType)
-          });
+      // Strict database-backed verification: reject missing IDs, forged payloads, or DB errors
+      const bookingId = parsedData && typeof parsedData.id === 'string' ? parsedData.id.trim() : '';
+      if (!bookingId || !/^[A-Za-z0-9_-]{4,128}$/.test(bookingId)) {
+        setTicketInfo(null);
+        setError('Invalid ticket QR code: missing or malformed booking ID.');
+        return;
+      }
+
+      try {
+        if (!db) {
+          throw new Error('Database connection not available');
         }
-      } else {
-        // No booking ID, use QR code data directly
-        console.log('📝 No booking ID found, using QR code data directly');
-        const isFreeTrial = parsedData.isFreeTrial || false;
-        const eventName = parsedData.event || parsedData.rawData || 'Unknown Event';
-        const bookingDate = parsedData.bookingDate ? new Date(parsedData.bookingDate) : new Date();
+
+        const bookingRef = doc(db, 'bookings', bookingId);
+        const bookingSnap = await getDoc(bookingRef);
+
+        if (!bookingSnap.exists()) {
+          setTicketInfo(null);
+          setError('Ticket not found in database. This QR code may be invalid or forged.');
+          return;
+        }
+
+        const bookingData = bookingSnap.data();
+        const isFreeTrial = bookingData.isFreeTrial === true || bookingData.mode === 'free_trial';
+        const eventName = bookingData.eventName || 'Unknown Event';
+        const bookingDate = bookingData.bookingDate?.toDate
+          ? bookingData.bookingDate.toDate()
+          : (bookingData.bookingDate ? new Date(bookingData.bookingDate) : new Date());
         const planType = getPlanType(eventName);
-        
+
         setTicketInfo({
-          id: parsedData.id || 'N/A',
-          eventName: eventName,
-          eventDate: parsedData.date ? new Date(parsedData.date) : new Date(),
-          eventTime: parsedData.time || 'Unknown Time',
-          eventLocation: parsedData.location || 'Location not available',
-          userName: parsedData.user || 'Unknown User',
-          userEmail: parsedData.userEmail || 'Email not available',
-          phoneNumber: parsedData.phoneNumber || 'Phone not available',
-          userId: parsedData.userId || 'User ID not available',
-          eventId: parsedData.eventId || 'Event ID not available',
-          bookingDate: bookingDate,
-          isFreeTrial: isFreeTrial,
-          status: parsedData.status || 'confirmed',
-          planType: planType,
+          id: bookingSnap.id,
+          eventName,
+          eventDate: bookingData.eventDate?.toDate
+            ? bookingData.eventDate.toDate()
+            : (bookingData.eventDate ? new Date(bookingData.eventDate) : new Date()),
+          eventTime: bookingData.eventTime || 'Unknown Time',
+          eventLocation: bookingData.eventLocation || 'Unknown Location',
+          userName: bookingData.userName || 'Unknown User',
+          userEmail: bookingData.userEmail || 'Email not available',
+          phoneNumber: bookingData.phoneNumber || 'Phone not available',
+          userId: bookingData.userId || '',
+          eventId: bookingData.eventId || '',
+          bookingDate,
+          isFreeTrial,
+          status: bookingData.status || 'unknown',
+          planType,
           isBookingValid: isBookingValid(bookingDate, planType)
         });
-        setSuccess('✅ Ticket data processed successfully!');
+        setSuccess('✅ Ticket verified successfully from database!');
+      } catch (dbError) {
+        console.error('❌ Database error:', dbError);
+        setTicketInfo(null);
+        setError('Could not verify ticket against database. Please check connection and retry.');
       }
-      
-      console.log('✅ Ticket verification completed successfully');
-      
+      return;
     } catch (err) {
       console.error('❌ Error in handleScanTicket:', err);
       console.error('❌ Error stack:', err.stack);
@@ -945,7 +894,7 @@ const QRScanner = () => {
             </button>
             <button 
               className={`tab-btn ${activeTab === 'upload' ? 'active' : ''}`}
-              onClick={() => setActiveTab('upload')}
+              onClick={() => { stopCamera(); setActiveTab('upload'); }}
             >
               Upload Image
             </button>

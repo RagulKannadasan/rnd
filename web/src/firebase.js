@@ -1,11 +1,19 @@
-// Import the functions you need from the SDKs you need
 import { initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
-import { useState, useEffect } from 'react';
 
-// Your web app's Firebase configuration
+const REQUIRED_ENV = [
+  ['REACT_APP_FIREBASE_API_KEY', process.env.REACT_APP_FIREBASE_API_KEY],
+  ['REACT_APP_FIREBASE_AUTH_DOMAIN', process.env.REACT_APP_FIREBASE_AUTH_DOMAIN],
+  ['REACT_APP_FIREBASE_PROJECT_ID', process.env.REACT_APP_FIREBASE_PROJECT_ID],
+  ['REACT_APP_FIREBASE_STORAGE_BUCKET', process.env.REACT_APP_FIREBASE_STORAGE_BUCKET],
+  ['REACT_APP_FIREBASE_MESSAGING_SENDER_ID', process.env.REACT_APP_FIREBASE_MESSAGING_SENDER_ID],
+  ['REACT_APP_FIREBASE_APP_ID', process.env.REACT_APP_FIREBASE_APP_ID],
+];
+
+const missingFirebaseEnvVars = REQUIRED_ENV.filter(([, val]) => !val).map(([key]) => key);
+
 const firebaseConfig = {
   apiKey: process.env.REACT_APP_FIREBASE_API_KEY,
   authDomain: process.env.REACT_APP_FIREBASE_AUTH_DOMAIN,
@@ -13,31 +21,21 @@ const firebaseConfig = {
   storageBucket: process.env.REACT_APP_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: process.env.REACT_APP_FIREBASE_MESSAGING_SENDER_ID,
   appId: process.env.REACT_APP_FIREBASE_APP_ID,
-  measurementId: process.env.REACT_APP_FIREBASE_MEASUREMENT_ID
+  measurementId: process.env.REACT_APP_FIREBASE_MEASUREMENT_ID,
 };
 
-// Initialize Firebase
-const app = initializeApp(firebaseConfig);
+let app = null;
+let auth = null;
+let db = null;
+let storage = null;
 
-// Initialize Firebase Authentication and Firestore
-const auth = getAuth(app);
-const db = getFirestore(app);
-const storage = getStorage(app);
-
-// Custom hook for authentication
-function useAuth() {
-  const [currentUser, setCurrentUser] = useState(null);
-  const [loading, setLoading] = useState(true); // Add loading state
-
-  useEffect(() => {
-    const unsubscribe = auth.onAuthStateChanged(user => {
-      setCurrentUser(user);
-      setLoading(false); // Set loading to false once auth state is determined
-    });
-    return unsubscribe;
-  }, []);
-
-  return { currentUser, loading }; // Return loading state
+if (missingFirebaseEnvVars.length === 0) {
+  app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  db = getFirestore(app);
+  storage = getStorage(app);
+} else {
+  console.error('Missing required Firebase environment variables:', missingFirebaseEnvVars.join(', '));
 }
 
-export { auth, db, storage, useAuth }; // Export auth, Firestore database, storage, and useAuth hook
+export { app, auth, db, storage, missingFirebaseEnvVars };

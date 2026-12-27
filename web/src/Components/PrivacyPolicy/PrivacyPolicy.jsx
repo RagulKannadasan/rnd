@@ -81,10 +81,10 @@ const PrivacyPolicy = () => {
           <p>Our website may contain links to external sites. We are not responsible for their content or privacy practices.</p>
 
           <h2>8. Children's Privacy</h2>
-          <p>We do not knowingly collect data from individuals below 15 without parental consent.</p>
+          <p>Our platform is intended for individuals aged 16 and older. We do not knowingly collect personal data from individuals under 16.</p>
 
           <h2>9. Policy Updates</h2>
-          <p>We may update this Privacy Policy from time to time. Any changes will be posted on this page with a new "Last Updated" date.</p>
+          <p>Last Updated: December 28, 2026. We may update this Privacy Policy from time to time. Any changes will be posted on this page with a revised date.</p>
 
           <h2>10. Contact Us</h2>
           <p>For questions or concerns, email us at: <a href="mailto:runanddevelop@gmail.com">runanddevelop@gmail.com</a></p>

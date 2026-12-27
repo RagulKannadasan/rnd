@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import fitnessService from '../../services/fitnessService';
 import { getApiUrl } from '../../services/apiConfig';
 
@@ -8,6 +8,15 @@ const WorkoutTracker = ({ user, onSwitchToDashboard }) => {
   const [fetchingCalories, setFetchingCalories] = useState(false);
   const [message, setMessage] = useState('');
   const [userProfile, setUserProfile] = useState(null);
+  const calorieTimeoutRef = useRef(null);
+  const redirectTimeoutRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (calorieTimeoutRef.current) clearTimeout(calorieTimeoutRef.current);
+      if (redirectTimeoutRef.current) clearTimeout(redirectTimeoutRef.current);
+    };
+  }, []);
   
   const [newWorkout, setNewWorkout] = useState({
     name: '',
@@ -53,30 +62,27 @@ const WorkoutTracker = ({ user, onSwitchToDashboard }) => {
       [name]: value
     }));
     
-    // Fetch calories when duration is updated (and we have other required data)
     if (name === 'duration' && value && userProfile) {
-      clearTimeout(window.calorieFetchTimeout);
-      window.calorieFetchTimeout = setTimeout(() => {
+      if (calorieTimeoutRef.current) clearTimeout(calorieTimeoutRef.current);
+      calorieTimeoutRef.current = setTimeout(() => {
         if (value.trim() && newWorkout.name.trim()) {
           fetchCaloriesBurned(newWorkout.name, newWorkout.type, value, userProfile);
         }
       }, 500);
     }
     
-    // Fetch calories when workout type is updated (and we have other required data)
     if (name === 'type' && newWorkout.duration && userProfile) {
-      clearTimeout(window.calorieFetchTimeout);
-      window.calorieFetchTimeout = setTimeout(() => {
+      if (calorieTimeoutRef.current) clearTimeout(calorieTimeoutRef.current);
+      calorieTimeoutRef.current = setTimeout(() => {
         if (newWorkout.duration.trim() && newWorkout.name.trim()) {
           fetchCaloriesBurned(newWorkout.name, value, newWorkout.duration, userProfile);
         }
       }, 500);
     }
     
-    // Fetch calories when workout name is updated (and we have other required data)
     if (name === 'name' && newWorkout.duration && userProfile) {
-      clearTimeout(window.calorieFetchTimeout);
-      window.calorieFetchTimeout = setTimeout(() => {
+      if (calorieTimeoutRef.current) clearTimeout(calorieTimeoutRef.current);
+      calorieTimeoutRef.current = setTimeout(() => {
         if (value.trim() && newWorkout.duration.trim()) {
           fetchCaloriesBurned(value, newWorkout.type, newWorkout.duration, userProfile);
         }
@@ -173,7 +179,8 @@ const WorkoutTracker = ({ user, onSwitchToDashboard }) => {
           window.dispatchEvent(new CustomEvent('workoutLogged', { detail: { userId: user.uid } }));
           
           // Automatically redirect to dashboard after 1.5 seconds
-          setTimeout(() => {
+          if (redirectTimeoutRef.current) clearTimeout(redirectTimeoutRef.current);
+          redirectTimeoutRef.current = setTimeout(() => {
             if (onSwitchToDashboard) {
               onSwitchToDashboard();
             }
@@ -192,13 +199,15 @@ const WorkoutTracker = ({ user, onSwitchToDashboard }) => {
   };
 
   const deleteWorkout = async (workoutId) => {
-    // In a real implementation, you would delete from Firebase
-    // For now, we'll just remove from local state
-    setWorkouts(workouts.filter(workout => workout.id !== workoutId));
-    setMessage('Workout deleted successfully!');
-    
-    // Dispatch a custom event to notify the dashboard to refresh
-    window.dispatchEvent(new CustomEvent('workoutDeleted', { detail: { userId: user.uid } }));
+    try {
+      await fitnessService.deleteWorkout(workoutId);
+      setWorkouts((prev) => prev.filter((workout) => workout.id !== workoutId));
+      setMessage('Workout deleted successfully!');
+      window.dispatchEvent(new CustomEvent('workoutDeleted', { detail: { userId: user.uid } }));
+    } catch (error) {
+      console.error('Error deleting workout:', error);
+      setMessage('Error deleting workout: ' + error.message);
+    }
   };
 
   // Calculate weekly totals
@@ -283,7 +292,7 @@ const WorkoutTracker = ({ user, onSwitchToDashboard }) => {
       <h2>Workout Tracker</h2>
       
       {message && (
-        <div className={`message ${message.includes('Error') || message.includes('Failed') ? 'error' : 'success'}`}>
+        <div className={`message ${/error|failed|could not/i.test(message) ? 'error' : 'success'}`}>
           {message}
         </div>
       )}

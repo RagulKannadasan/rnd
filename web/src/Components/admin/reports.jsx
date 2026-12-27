@@ -207,23 +207,13 @@ const Reports = () => {
           bookingDate = data.bookingDate.toDate();
         }
         
-        // Process eventDate properly
-        if (data.eventDate && typeof data.eventDate.toDate === 'function') {
-          data.eventDate.toDate();
-        } else if (data.eventDate && data.eventDate.seconds) {
-          new Date(data.eventDate.seconds * 1000);
-        } else if (data.eventDate instanceof Timestamp) {
-          data.eventDate.toDate();
-        }
+        // Ensure amount is a numeric value
+        const parsedAmount = typeof data.amount === 'string' ? parseFloat(data.amount) : Number(data.amount);
+        const amount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
         
-        // Ensure amount is a number
-        const amount = typeof data.amount === 'string' ? parseFloat(data.amount) : data.amount;
-        
-        // Calculate fees (assuming 2% processing fee)
+        // Calculate estimated gateway fee (2%) and 18% GST on the fee (not net amount)
         const fees = amount > 0 ? amount * 0.02 : 0;
-        // Calculate taxes (assuming 18% GST)
-        const taxes = amount > 0 ? (amount - fees) * 0.18 : 0;
-        // Calculate net amount
+        const taxes = fees > 0 ? fees * 0.18 : 0;
         const netAmount = amount > 0 ? amount - fees - taxes : 0;
         
         // Get user information from the users map
@@ -232,11 +222,11 @@ const Reports = () => {
         
         return {
           id: doc.id,
-          orderId: data.eventId || data.eventName || 'N/A',
-          transactionId: data.razorpay_payment_id || data.transactionId || data.paymentId || doc.id,
+          orderId: data.razorpayOrderId || data.eventId || data.eventName || 'N/A',
+          transactionId: data.razorpayPaymentId || data.razorpay_payment_id || data.transactionId || data.paymentId || doc.id,
           paymentDate: bookingDate,
-          settlementDate: bookingDate, // Simplified - in real implementation this would come from payment gateway
-          utr: `UTR${Math.floor(Math.random() * 1000000000)}`, // Simplified UTR generation
+          settlementDate: null,
+          utr: data.utr || 'N/A',
           grossAmount: amount || 0,
           fees: fees,
           taxes: taxes,
@@ -338,36 +328,42 @@ const Reports = () => {
     linkElement.click();
   };
 
+  // Safely escape CSV cell and neutralize spreadsheet formula injection (=, +, -, @, tab, CR)
+  const csvCell = (val) => {
+    let str = val === null || val === undefined ? '' : String(val);
+    if (/^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
+    return `"${str.replace(/"/g, '""')}"`;
+  };
+
   // Function to export data as CSV
   const exportAsCSV = () => {
-    // Create CSV content
-    let csvContent = "Report Data Export\n";
-    csvContent += `Generated on,${new Date().toISOString()}\n\n`;
-    
-    // Summary data
-    csvContent += "Summary\n";
-    csvContent += "Metric,Value\n";
-    csvContent += `Total Users,${reportData.totalUsers}\n`;
-    csvContent += `Active Users,${reportData.activeUsers}\n`;
-    csvContent += `Pending Users,${reportData.pendingUsers}\n`;
-    csvContent += `Estimated Revenue,${reportData.estimatedRevenue}\n\n`;
-    
-    // Plan Distribution
-    csvContent += "Plan Distribution\n";
-    csvContent += "Plan,Count,Percentage\n";
-    Object.entries(reportData.planDistribution).forEach(([plan, data]) => {
-      csvContent += `${plan},${data.count},${data.percentage.toFixed(2)}%\n`;
-    });
-    csvContent += "\n";
-    
-    // Registration Sources
-    csvContent += "Registration Sources\n";
-    csvContent += "Source,Count,Percentage\n";
-    Object.entries(reportData.registrationSources).forEach(([source, data]) => {
-      csvContent += `${source},${data.count},${data.percentage.toFixed(2)}%\n`;
-    });
-    
-    // Create download link
+    const lines = [
+      ['Report Data Export'].map(csvCell).join(','),
+      ['Generated on', new Date().toISOString()].map(csvCell).join(','),
+      '',
+      'Summary',
+      'Metric,Value',
+      ['Total Users', reportData.totalUsers].map(csvCell).join(','),
+      ['Active Users', reportData.activeUsers].map(csvCell).join(','),
+      ['Pending Users', reportData.pendingUsers].map(csvCell).join(','),
+      ['Estimated Revenue', reportData.estimatedRevenue].map(csvCell).join(','),
+      '',
+      'Plan Distribution',
+      'Plan,Count,Percentage',
+      ...Object.entries(reportData.planDistribution).map(([plan, data]) =>
+        [plan, data.count, `${data.percentage.toFixed(2)}%`].map(csvCell).join(',')
+      ),
+      '',
+      'Registration Sources',
+      'Source,Count,Percentage',
+      ...Object.entries(reportData.registrationSources).map(([source, data]) =>
+        [source, data.count, `${data.percentage.toFixed(2)}%`].map(csvCell).join(',')
+      ),
+    ];
+    const csvContent = lines.join('\n');
+
     const dataUri = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csvContent);
     const exportFileDefaultName = `run-develop-reports-${new Date().toISOString().split('T')[0]}.csv`;
     const linkElement = document.createElement('a');
@@ -378,25 +374,50 @@ const Reports = () => {
 
   // Function to export payment data as CSV
   const exportPaymentReportAsCSV = () => {
-    // Create CSV content with payment report data
-    let csvContent = "Payment Report\n";
-    csvContent += `Generated on,${new Date().toISOString()}\n`;
-    csvContent += `Period,${dateRange}\n`;
-    csvContent += `Total Transactions,${paymentReportData.length}\n`;
-    csvContent += `Gross Revenue,${paymentReportData.reduce((sum, p) => sum + p.grossAmount, 0).toFixed(2)}\n`;
-    csvContent += `Net Revenue,${paymentReportData.reduce((sum, p) => sum + p.netAmount, 0).toFixed(2)}\n`;
-    csvContent += `Processing Fees,${paymentReportData.reduce((sum, p) => sum + p.fees, 0).toFixed(2)}\n`;
-    csvContent += `Taxes,${paymentReportData.reduce((sum, p) => sum + p.taxes, 0).toFixed(2)}\n\n`;
-    
-    // Payment data headers
-    csvContent += "Transaction ID,Order ID,Payment Date,Settlement Date,UTR,Gross Amount,Fees,Taxes,Net Amount,Currency,Status,Payment Method,Card Last 4,Card Network,Bank/Wallet,Customer Name,Email,Phone,Customer ID,Product Description,SKU,Quantity\n";
-    
-    // Payment data rows
-    paymentReportData.forEach(payment => {
-      csvContent += `"${payment.transactionId}","${payment.orderId}","${payment.paymentDate?.toLocaleString() || 'N/A'}","${payment.settlementDate?.toLocaleString() || 'N/A'}","${payment.utr}","${payment.grossAmount.toFixed(2)}","${payment.fees.toFixed(2)}","${payment.taxes.toFixed(2)}","${payment.netAmount.toFixed(2)}","${payment.currency}","${payment.status}","${payment.paymentMethod}","${payment.cardLastFour}","${payment.cardNetwork}","${payment.bankWalletInfo}","${payment.customerName}","${payment.email}","${payment.phone}","${payment.customerId}","${payment.productDescription}","${payment.sku}","${payment.quantity}"\n`;
-    });
-    
-    // Create download link
+    const headers = [
+      'Transaction ID', 'Order ID', 'Payment Date', 'Settlement Date', 'UTR',
+      'Gross Amount', 'Fees', 'Taxes', 'Net Amount', 'Currency', 'Status',
+      'Payment Method', 'Card Last 4', 'Card Network', 'Bank/Wallet',
+      'Customer Name', 'Email', 'Phone', 'Customer ID', 'Product Description', 'SKU', 'Quantity'
+    ];
+    const lines = [
+      ['Payment Report'].map(csvCell).join(','),
+      ['Generated on', new Date().toISOString()].map(csvCell).join(','),
+      ['Period', dateRange].map(csvCell).join(','),
+      ['Total Transactions', paymentReportData.length].map(csvCell).join(','),
+      ['Gross Revenue', paymentReportData.reduce((sum, p) => sum + p.grossAmount, 0).toFixed(2)].map(csvCell).join(','),
+      ['Net Revenue', paymentReportData.reduce((sum, p) => sum + p.netAmount, 0).toFixed(2)].map(csvCell).join(','),
+      ['Processing Fees', paymentReportData.reduce((sum, p) => sum + p.fees, 0).toFixed(2)].map(csvCell).join(','),
+      ['Taxes', paymentReportData.reduce((sum, p) => sum + p.taxes, 0).toFixed(2)].map(csvCell).join(','),
+      '',
+      headers.map(csvCell).join(','),
+      ...paymentReportData.map((payment) => [
+        payment.transactionId,
+        payment.orderId,
+        payment.paymentDate?.toLocaleString() || 'N/A',
+        payment.settlementDate?.toLocaleString() || 'N/A',
+        payment.utr,
+        payment.grossAmount.toFixed(2),
+        payment.fees.toFixed(2),
+        payment.taxes.toFixed(2),
+        payment.netAmount.toFixed(2),
+        payment.currency,
+        payment.status,
+        payment.paymentMethod,
+        payment.cardLastFour,
+        payment.cardNetwork,
+        payment.bankWalletInfo,
+        payment.customerName,
+        payment.email,
+        payment.phone,
+        payment.customerId,
+        payment.productDescription,
+        payment.sku,
+        payment.quantity
+      ].map(csvCell).join(',')),
+    ];
+    const csvContent = lines.join('\n');
+
     const dataUri = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csvContent);
     const exportFileDefaultName = `run-develop-payment-report-${new Date().toISOString().split('T')[0]}.csv`;
     const linkElement = document.createElement('a');

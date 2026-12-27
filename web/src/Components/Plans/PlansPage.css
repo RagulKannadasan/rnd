@@ -482,7 +482,7 @@
 }
 
 .cta-button.free-trial {
-  background: linear-gradient(135deg, #F15A24);
+  background: linear-gradient(135deg, #F15A24 0%, #ff7b47 100%);
   color: #000;
   box-shadow: 0 8px 25px rgba(255, 128, 0, 0.3);
 }
@@ -492,7 +492,7 @@
 }
 
 .cta-button.popular-btn {
-  background: linear-gradient(135deg, #F15A24);
+  background: linear-gradient(135deg, #F15A24 0%, #ff7b47 100%);
   color: #000;
   box-shadow: 0 8px 25px rgba(241, 90, 36, 0.3);
 }

@@ -1,9 +1,11 @@
 User-agent: *
 Allow: /
+Disallow: /admin
+Disallow: /qr-scanner
+Disallow: /qr-info
+Disallow: /dashboard
+Disallow: /profile
+Disallow: /payments
+Disallow: /ticket
 
-# Sitemap
-Sitemap: https://your-domain.netlify.app/sitemap.xml
-
-# Disallow admin areas (if any)
-Disallow: /admin/
-Disallow: /api/
+Sitemap: https://rnd-lime.vercel.app/sitemap.xml

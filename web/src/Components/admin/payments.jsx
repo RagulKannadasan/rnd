@@ -3,6 +3,7 @@ import { collection, getDocs, query, orderBy, where, Timestamp, doc, getDoc, upd
 import { db } from '../../firebase';
 import { formatDate as formatDateUtil } from '../../utils/dateUtils';
 import { getApiUrl } from '../../services/apiConfig';
+import { getAuthHeaders } from '../../utils/authFetch';
 import './payments.css';
 import LoadingRunner from '../LoadingRunner/LoadingRunner';
 
@@ -137,46 +138,35 @@ const Payments = () => {
 
   // Function to fetch actual payment method from Razorpay
   const fetchPaymentMethodDetails = useCallback(async (paymentId) => {
-    // Check cache first
-    if (paymentMethodCache[paymentId]) {
+    // Check cache first (including negative cache entries marked null)
+    if (Object.prototype.hasOwnProperty.call(paymentMethodCache, paymentId)) {
       return paymentMethodCache[paymentId];
     }
     
     try {
-      // Create a promise with timeout for the API call
-      const fetchWithTimeout = new Promise(async (resolve, reject) => {
-        const timeoutId = setTimeout(() => {
-          reject(new Error('Timeout while fetching payment details'));
-        }, 5000); // 5 second timeout
-        
-        try {
-          const response = await fetch(getApiUrl(`/api/payment-details/${paymentId}`));
-          clearTimeout(timeoutId);
-          
-          if (response.ok) {
-            const data = await response.json();
-            resolve(data);
-          } else {
-            reject(new Error(`Failed to fetch payment details. Status: ${response.status}`));
-          }
-        } catch (error) {
-          clearTimeout(timeoutId);
-          reject(error);
-        }
+      const headers = await getAuthHeaders();
+      const response = await fetch(getApiUrl(`/api/payment-details/${encodeURIComponent(paymentId)}`), {
+        headers,
+        signal: AbortSignal.timeout(5000),
       });
-      
-      const data = await fetchWithTimeout;
-      
-      // Cache the result
-      setPaymentMethodCache(prev => ({
+
+      if (!response.ok) {
+        throw new Error(`Failed to fetch payment details. Status: ${response.status}`);
+      }
+
+      const data = await response.json();
+      setPaymentMethodCache((prev) => ({
         ...prev,
-        [paymentId]: data.paymentMethodDetails
+        [paymentId]: data.paymentMethodDetails || null,
       }));
-      
-      return data.paymentMethodDetails;
+      return data.paymentMethodDetails || null;
     } catch (error) {
       console.error('Error fetching payment method details for ID:', paymentId, error);
-      // Return null to indicate failure but prevent app crash
+      // Negatively cache failed lookup to avoid infinite re-fetch loops
+      setPaymentMethodCache((prev) => ({
+        ...prev,
+        [paymentId]: null,
+      }));
       return null;
     }
   }, [paymentMethodCache]);
@@ -213,22 +203,15 @@ const Payments = () => {
   // Fetch payment method details for Razorpay payments
   useEffect(() => {
     const fetchAllPaymentMethodDetails = async () => {
-      // Find all payments that have razorpayPaymentId but no cached details
-      const razorpayPayments = payments.filter(payment => {
-        const razorpayPaymentId = payment.razorpayPaymentId;
-        const hasId = !!razorpayPaymentId;
-        const isCached = hasId && paymentMethodCache[razorpayPaymentId];
-        console.log('Payment:', payment.id, 'Has Razorpay ID:', hasId, 'ID:', razorpayPaymentId, 'Cached:', isCached);
-        return hasId && !isCached;
+      // Support both razorpayPaymentId and paymentId (canonical & legacy schemas)
+      const razorpayPayments = payments.filter((payment) => {
+        const gwId = payment.razorpayPaymentId || (String(payment.paymentId || '').startsWith('pay_') ? payment.paymentId : null);
+        return !!gwId && !Object.prototype.hasOwnProperty.call(paymentMethodCache, gwId);
       });
       
-      console.log('Found', razorpayPayments.length, 'Razorpay payments to fetch details for');
-      
-      // Fetch details for each payment
       for (const payment of razorpayPayments) {
-        const razorpayPaymentId = payment.razorpayPaymentId;
-        console.log('Fetching details for payment ID:', razorpayPaymentId);
-        await fetchPaymentMethodDetails(razorpayPaymentId);
+        const gwId = payment.razorpayPaymentId || payment.paymentId;
+        await fetchPaymentMethodDetails(gwId);
       }
     };
     

@@ -2,22 +2,18 @@ import './App.css';
 import {
   BrowserRouter as Router,
   Routes,
-  Route
+  Route,
+  Navigate
 } from 'react-router-dom';
 import React, { useEffect, Suspense, lazy } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { auth, db } from './firebase';
-import { collection, addDoc, query, where, getDocs } from 'firebase/firestore';
+import { auth } from './firebase';
 
-// Import our stats scheduler
-import statsScheduler from './services/statsScheduler';
-
-// Import InstallPrompt component
 import InstallPrompt from './Components/InstallPrompt/InstallPrompt';
-
 import LoadingRunner from './Components/LoadingRunner/LoadingRunner';
 import SwipeableLayout from './Components/SwipeableLayout/SwipeableLayout';
 import TabManager from './Components/SwipeableLayout/TabManager';
+import ProtectedRoute from './Components/RouteGuards/ProtectedRoute';
 
 const Home = lazy(() => import('./Components/Home'));
 const EventsPage = lazy(() => import('./Components/EventsPage'));
@@ -35,7 +31,33 @@ const Terms = lazy(() => import('./Components/TermsOfService/Terms'));
 const RefundPolicy = lazy(() => import('./Components/RefundPolicy/RefundPolicy'));
 const FAQ = lazy(() => import('./Components/FAQ/FAQ'));
 
-// Error Boundary Component
+const USER_LOCAL_STORAGE_KEYS = [
+  'currentUser',
+  'eventBookings',
+  'eventParticipants',
+  'previousBookings',
+  'latestBooking',
+  'newBooking',
+  'latestEventBooking',
+  'selectedEvent',
+  'refreshBookings',
+  'eventsUpdated',
+  'forceRefresh',
+];
+
+function clearUserLocalStorage() {
+  try {
+    USER_LOCAL_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
+    Object.keys(localStorage).forEach((key) => {
+      if (key.startsWith('userBookings_') || key.startsWith('waterIntake_')) {
+        localStorage.removeItem(key);
+      }
+    });
+  } catch {
+    // ignore storage errors (e.g. private browsing)
+  }
+}
+
 class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -65,8 +87,8 @@ class ErrorBoundary extends React.Component {
           padding: '2rem'
         }}>
           <h1>Oops! Something went wrong</h1>
-          <p>We're sorry for the inconvenience. Please try refreshing the page.</p>
-          <button 
+          <p>We&apos;re sorry for the inconvenience. Please try refreshing the page.</p>
+          <button
             onClick={() => window.location.reload()}
             style={{
               background: 'var(--orange)',
@@ -88,60 +110,24 @@ class ErrorBoundary extends React.Component {
   }
 }
 
+const TabRouteGuard = () => (
+  <ProtectedRoute>
+    <SwipeableLayout>
+      <TabManager />
+    </SwipeableLayout>
+  </ProtectedRoute>
+);
+
 function App() {
-  // Add auth state listener to clear any cached data when auth state changes
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
-      console.log('Global auth state changed:', user ? user.uid : 'No user');
       if (!user) {
-        // Clear any cached data when user logs out
-        localStorage.removeItem('currentUser');
-        localStorage.removeItem('eventBookings');
-        localStorage.removeItem('eventParticipants');
+        clearUserLocalStorage();
       }
     });
-    
-    // Add default "Weekly Community Run" event if it doesn't exist
-    const addDefaultEvent = async () => {
-      try {
-        // Check if the event already exists
-        const eventsRef = collection(db, 'upcomingEvents');
-        const q = query(eventsRef, where('name', '==', 'Weekly Community Run'));
-        const querySnapshot = await getDocs(q);
-        
-        if (querySnapshot.empty) {
-          // Add the default event
-          const defaultEvent = {
-            name: 'Weekly Community Run',
-            date: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // Next week
-            time: '07:00 AM',
-            location: 'C3 Cafe, City Park',
-            description: 'Join fellow runners for an unforgettable experience.',
-            participants: 25,
-            maxParticipants: 50,
-            status: 'Open for Registration'
-          };
-          
-          const docRef = await addDoc(collection(db, 'upcomingEvents'), defaultEvent);
-          console.log('Default event added with ID:', docRef.id);
-        } else {
-          console.log('Default event already exists');
-        }
-      } catch (error) {
-        console.error('Error adding default event:', error);
-      }
-    };
-    
-    // Run the function to add default event
-    addDefaultEvent();
-    
-    // Start the stats scheduler when the app loads
-    statsScheduler.start(60); // Run every 60 minutes (original frequency)
-    
-    // Cleanup function to stop the scheduler when the component unmounts
+
     return () => {
       unsubscribe();
-      statsScheduler.stop();
     };
   }, []);
 
@@ -150,34 +136,36 @@ function App() {
       <Router>
         <InstallPrompt />
         <Suspense fallback={<LoadingRunner />}>
-          <SwipeableLayout>
-            <TabManager />
-            <Routes>
-              <Route path="/" element={<Home />} />
-              <Route path="/events" element={<EventsPage />} />
-              <Route path="/SignIn" element={<SignIn />} />
-              <Route path="/signup" element={<SignUp />} />
-              
-              {/* Tab routes are now handled by TabManager but we keep them here with null element to prevent React Router 'No match' warnings */}
-              <Route path="/dashboard" element={null} />
-              <Route path="/community" element={null} />
-              <Route path="/user-events" element={null} />
-              <Route path="/plans" element={null} />
-              <Route path="/fitness" element={null} />
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/events" element={<EventsPage />} />
+            <Route path="/signin" element={<SignIn />} />
+            <Route path="/SignIn" element={<Navigate to="/signin" replace />} />
+            <Route path="/signup" element={<SignUp />} />
+            <Route path="/SignUp" element={<Navigate to="/signup" replace />} />
 
-              <Route path="/profile" element={<Profile />} />
-              <Route path="/admin" element={<Admin />} />
-              <Route path="/qr-scanner" element={<QRScanner />} />
-              <Route path="/qr-info" element={<QRInfo />} />
-              <Route path="/payments" element={<Payments />} />
-              <Route path="/notifications" element={<NotificationsPage />} />
-              <Route path="/ticket" element={<TicketVerification />} />
-              <Route path="/privacy" element={<PrivacyPolicy />} />
-              <Route path="/terms" element={<Terms />} />
-              <Route path="/refund-policy" element={<RefundPolicy />} />
-              <Route path="/faq" element={<FAQ />} />
-            </Routes>
-          </SwipeableLayout>
+            <Route path="/dashboard" element={<TabRouteGuard />} />
+            <Route path="/community" element={<TabRouteGuard />} />
+            <Route path="/user-events" element={<TabRouteGuard />} />
+            <Route path="/plans" element={<TabRouteGuard />} />
+            <Route path="/fitness" element={<TabRouteGuard />} />
+
+            <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+            <Route path="/payments" element={<ProtectedRoute><Payments /></ProtectedRoute>} />
+            <Route path="/notifications" element={<ProtectedRoute><NotificationsPage /></ProtectedRoute>} />
+            <Route path="/ticket" element={<ProtectedRoute><TicketVerification /></ProtectedRoute>} />
+
+            <Route path="/admin" element={<ProtectedRoute requireAdmin><Admin /></ProtectedRoute>} />
+            <Route path="/qr-scanner" element={<ProtectedRoute requireAdmin><QRScanner /></ProtectedRoute>} />
+            <Route path="/qr-info" element={<ProtectedRoute requireAdmin><QRInfo /></ProtectedRoute>} />
+
+            <Route path="/privacy" element={<PrivacyPolicy />} />
+            <Route path="/terms" element={<Terms />} />
+            <Route path="/refund-policy" element={<RefundPolicy />} />
+            <Route path="/faq" element={<FAQ />} />
+
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
         </Suspense>
       </Router>
     </ErrorBoundary>

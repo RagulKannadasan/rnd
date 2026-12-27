@@ -1,63 +1,64 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import './Notification.css';
 
-const Notification = ({ message, type = 'info', onClose, duration = 5000 }) => {
-  const [isClosing, setIsClosing] = useState(false);
-
-  const handleClose = useCallback(() => {
-    setIsClosing(true);
-    // Wait for the animation to complete before calling onClose
-    setTimeout(() => {
-      if (onClose) onClose();
-    }, 300);
-  }, [onClose]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      handleClose();
-    }, duration);
-
-    return () => clearTimeout(timer);
-  }, [duration, handleClose]);
-
-  // Function to determine the CSS class based on type
-  const getCssClass = () => {
-    // Handle compound types like "warning registered" or "warning not-registered"
-    if (type.includes(' ')) {
-      return type.split(' ').join(' notification-');
-    }
-    return type;
-  };
-
-  return (
-    <div className={`notification notification-${getCssClass()} ${isClosing ? 'closing' : ''}`}>
-      <div className="notification-content">
-        <span className="notification-icon">{getIcon(type)}</span>
-        <span className="notification-message">{message}</span>
-        <button className="notification-close" onClick={handleClose}>
-          ×
-        </button>
-      </div>
-    </div>
-  );
-};
-
 const getIcon = (type) => {
-  // Extract the base type for icon selection
-  const baseType = type.split(' ')[0];
-  
+  const baseType = String(type || 'info').split(' ')[0];
   switch (baseType) {
     case 'success':
+    case 'otp-success':
       return '✅';
     case 'error':
       return '❌';
     case 'warning':
       return '⚠️';
-    case 'otp-success':
-      return '✅';
     default:
       return 'ℹ️';
   }
+};
+
+const Notification = ({ message, type = 'info', onClose, duration = 5000 }) => {
+  const [isClosing, setIsClosing] = useState(false);
+  const onCloseRef = useRef(onClose);
+  const closeTimerRef = useRef(null);
+  const closingRef = useRef(false);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  const handleClose = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    setIsClosing(true);
+    closeTimerRef.current = setTimeout(() => {
+      if (onCloseRef.current) onCloseRef.current();
+    }, 300);
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(handleClose, duration);
+    return () => {
+      clearTimeout(timer);
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, [duration, handleClose]);
+
+  const getCssClass = () => {
+    const safeType = String(type || 'info');
+    return safeType.includes(' ') ? safeType.split(' ').join(' notification-') : safeType;
+  };
+
+  return (
+    <div className={`notification notification-${getCssClass()} ${isClosing ? 'closing' : ''}`} role="alert">
+      <div className="notification-content">
+        <span className="notification-icon" aria-hidden="true">{getIcon(type)}</span>
+        <span className="notification-message">{message}</span>
+        <button className="notification-close" onClick={handleClose} aria-label="Close notification" type="button">
+          ×
+        </button>
+      </div>
+    </div>
+  );
 };
 
 export default Notification;

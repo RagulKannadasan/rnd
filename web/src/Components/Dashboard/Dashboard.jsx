@@ -9,7 +9,8 @@ import { QRCodeCanvas } from 'qrcode.react';
 
 import TicketNotification from './TicketNotification';
 import PlanExpirationNotification from './PlanExpirationNotification';
-import { formatDate } from '../../utils/dateUtils';
+import { formatDate, toDate } from '../../utils/dateUtils';
+import { getNormalizedPhone } from '../../utils/authFetch';
 import './Dashboard.css';
 import LoadingRunner from '../LoadingRunner/LoadingRunner';
 
@@ -48,44 +49,46 @@ const Dashboard = () => {
     }
   }, []);
 
-  // Debug useEffect to see when bookings change
-  useEffect(() => {
-    // Removed console logs to prevent warnings
-  }, [bookings]);
+  // Debug useEffect removed
 
-  // Fetch user stats from bookings in a single call
-  const calculateUserStats = useCallback(async (userId) => {
+  // Helper to check if a booking is a free trial regardless of legacy/new schema
+  const isFreeTrialBooking = (b) => b && (b.isFreeTrial === true || b.mode === 'free_trial' || b.paymentMethod === 'free_trial');
+
+  // Use aggregated userStatistics doc (fallback to booking count) — avoids duplicate queries
+  const fetchUserStats = useCallback(async (userId, bookingsCount) => {
     try {
-      const bookingsRef = collection(db, 'bookings');
-      const q = query(bookingsRef, where('userId', '==', userId));
-      const querySnapshot = await getDocs(q);
-      const totalRuns = querySnapshot.size;
-      const totalDistance = totalRuns * 2;
-      return { totalRuns, totalDistance, currentStreak: 0 };
-    } catch (error) {
-      console.error('Error calculating user stats:', error);
-      return { totalRuns: 0, totalDistance: 0, currentStreak: 0 };
+      const statsSnap = await getDoc(doc(db, 'userStatistics', userId));
+      if (statsSnap.exists()) {
+        const s = statsSnap.data();
+        return {
+          totalRuns: Number(s.totalRuns ?? bookingsCount) || 0,
+          totalDistance: Number(s.totalDistance ?? bookingsCount * 2) || 0,
+          currentStreak: Number(s.currentStreak) || 0,
+        };
+      }
+    } catch {
+      // ignore and fall back to bookings count
     }
+    return { totalRuns: bookingsCount, totalDistance: bookingsCount * 2, currentStreak: 0 };
   }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (currentUser) {
         try {
-          // Fetch user profile, bookings, and stats in parallel — single render flush
-          const [userDoc, bookingsSnap, stats] = await Promise.all([
+          const [userDoc, bookingsSnap] = await Promise.all([
             getDoc(doc(db, 'users', currentUser.uid)),
             getDocs(query(collection(db, 'bookings'), where('userId', '==', currentUser.uid))),
-            calculateUserStats(currentUser.uid),
           ]);
 
+          const stats = await fetchUserStats(currentUser.uid, bookingsSnap.size);
           const userData = userDoc.exists() ? userDoc.data() : {};
 
           const userObject = {
             uid: currentUser.uid,
-            name: currentUser.displayName || userData.displayName || 'User',
+            name: currentUser.displayName || userData.displayName || userData.fullName || 'User',
             email: currentUser.email || userData.email || 'No email provided',
-            phone: currentUser.phoneNumber || userData.phoneNumber || 'No phone provided',
+            phone: getNormalizedPhone(currentUser, userData) || 'No phone provided',
             photoURL: currentUser.photoURL || null,
             memberSince: currentUser.metadata.creationTime
               ? formatDate(new Date(currentUser.metadata.creationTime))
@@ -94,25 +97,12 @@ const Dashboard = () => {
 
           const userBookings = bookingsSnap.docs.map(docSnap => {
             const data = docSnap.data();
-            let eventDate = new Date();
-            if (data.eventDate) {
-              if (typeof data.eventDate.toDate === 'function') eventDate = data.eventDate.toDate();
-              else if (typeof data.eventDate === 'string') eventDate = new Date(data.eventDate);
-              else if (data.eventDate instanceof Date) eventDate = data.eventDate;
-              else if (data.eventDate.seconds) eventDate = new Date(data.eventDate.seconds * 1000);
-            }
-            let bookingDate = new Date();
-            if (data.bookingDate) {
-              if (typeof data.bookingDate.toDate === 'function') bookingDate = data.bookingDate.toDate();
-              else if (typeof data.bookingDate === 'string') bookingDate = new Date(data.bookingDate);
-              else if (data.bookingDate instanceof Date) bookingDate = data.bookingDate;
-              else if (data.bookingDate.seconds) bookingDate = new Date(data.bookingDate.seconds * 1000);
-            }
             return {
               id: docSnap.id,
               ...data,
-              eventDate,
-              bookingDate,
+              isFreeTrial: isFreeTrialBooking(data),
+              eventDate: toDate(data.eventDate) || new Date(),
+              bookingDate: toDate(data.bookingDate) || new Date(),
             };
           });
 
@@ -146,7 +136,7 @@ const Dashboard = () => {
     });
 
     return () => unsubscribe();
-  }, [navigate, calculateUserStats]);
+  }, [navigate, fetchUserStats]);
 
   // Periodic refresh of bookings (every 30s) without re-mounting
   useEffect(() => {
@@ -156,13 +146,13 @@ const Dashboard = () => {
         const snap = await getDocs(query(collection(db, 'bookings'), where('userId', '==', user.uid)));
         const refreshed = snap.docs.map(d => {
           const data = d.data();
-          let eventDate = new Date();
-          if (data.eventDate) {
-            if (typeof data.eventDate.toDate === 'function') eventDate = data.eventDate.toDate();
-            else if (data.eventDate.seconds) eventDate = new Date(data.eventDate.seconds * 1000);
-            else eventDate = new Date(data.eventDate);
-          }
-          return { id: d.id, ...data, eventDate };
+          return {
+            id: d.id,
+            ...data,
+            isFreeTrial: isFreeTrialBooking(data),
+            eventDate: toDate(data.eventDate) || new Date(),
+            bookingDate: toDate(data.bookingDate) || new Date(),
+          };
         });
         setBookings(refreshed);
       } catch (_) {}
@@ -229,49 +219,42 @@ const Dashboard = () => {
     setFullScreenTicket(null);
   };
 
-  // Function to download ticket as PDF (simplified version)
-  const downloadTicketAsPDF = (booking) => {
-    // Add safety checks
-    if (!booking) {
-      return;
-    }
-    
-    if (!user) {
-      return;
-    }
-    
+  // Generate real PDF ticket using dynamically imported jsPDF
+  const downloadTicketAsPDF = async (booking) => {
+    if (!booking || !user) return;
+
     try {
-      // Create a simple text version for download
-      const ticketInfo = `
-R&D Event Ticket
+      const { jsPDF } = await import('jspdf');
+      const pdf = new jsPDF();
+      const eventName = booking.eventName || 'Event Name';
+      pdf.setFontSize(22);
+      pdf.setTextColor(241, 90, 36);
+      pdf.text('R&D Event Ticket', 105, 22, null, null, 'center');
 
-Event: ${booking.eventName || 'Event Name'}
-Date: ${booking.eventDate ? formatDate(new Date(booking.eventDate)) : 'Date not available'}
-Time: ${booking.eventTime || 'Time not available'}
-Location: ${booking.eventLocation || 'Location not available'}
+      pdf.setFontSize(16);
+      pdf.setTextColor(0, 0, 0);
+      pdf.text(eventName, 105, 36, null, null, 'center');
 
-Booking ID: ${booking.id || 'N/A'}
-Name: ${user.name || 'N/A'}
-Email: ${user.email || 'N/A'}
-Phone: ${user.phone || user.phoneNumber || booking.phoneNumber || 'Phone not available'}
+      pdf.setFontSize(12);
+      pdf.setTextColor(90, 90, 90);
+      pdf.text(`${formatDate(booking.eventDate)} • ${booking.eventTime || 'Time TBD'}`, 105, 45, null, null, 'center');
+      pdf.text(booking.eventLocation || 'Location TBD', 105, 52, null, null, 'center');
 
-${booking.isFreeTrial ? 'FREE TRIAL' : 'PAID TICKET'}
+      pdf.setFontSize(11);
+      pdf.setTextColor(0, 0, 0);
+      pdf.text(`Booking ID: ${booking.id || 'N/A'}`, 20, 72);
+      pdf.text(`Name: ${user.name || 'N/A'}`, 20, 80);
+      pdf.text(`Email: ${user.email || 'N/A'}`, 20, 88);
+      pdf.text(`Phone: ${user.phone || user.phoneNumber || booking.phoneNumber || 'N/A'}`, 20, 96);
+      pdf.text(`Booking Date: ${formatDate(booking.bookingDate)}`, 20, 104);
+      pdf.text(`Type: ${isFreeTrialBooking(booking) ? 'FREE TRIAL' : 'PAID TICKET'}`, 20, 112);
 
-Booking Date: ${booking.bookingDate ? formatDate(new Date(booking.bookingDate)) : 'Date not available'}
+      const qrCanvas = document.querySelector('.ticket-qr-section canvas');
+      if (qrCanvas) {
+        pdf.addImage(qrCanvas.toDataURL('image/png'), 'PNG', 20, 124, 55, 55);
+      }
 
-Thank you for booking with R&D - Run and Develop!
-      `;
-      
-      // Create and download file
-      const blob = new Blob([ticketInfo], { type: 'text/plain' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `ticket-${(booking.eventName || 'event').replace(/\s+/g, '_')}-${booking.id || 'unknown'}.txt`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      pdf.save(`ticket-${eventName.replace(/\s+/g, '_')}-${booking.id || 'unknown'}.pdf`);
     } catch (error) {
       console.error('Error generating ticket PDF:', error);
     }
@@ -369,7 +352,7 @@ Thank you for booking with R&D - Run and Develop!
                   <button 
                     onClick={async () => {
                       if (user && user.uid) {
-                        const stats = await calculateUserStats(user.uid);
+                        const stats = await fetchUserStats(user.uid, bookings.length);
                         setUserStats({
                           totalRuns: stats.totalRuns || 0,
                           totalDistance: stats.totalDistance || 0,
@@ -396,39 +379,19 @@ Thank you for booking with R&D - Run and Develop!
                 <div className="events-list" style={{ maxHeight: 'none', minHeight: 'auto' }}>
                   {bookings && bookings.length > 0 ? (
                     (() => {
-                      // Sort bookings by event date (most recent first)
-                      const sortedBookings = [...bookings].sort((a, b) => {
-                        let dateA, dateB;
-                        try {
-                          if (a.eventDate instanceof Date) dateA = a.eventDate;
-                          else if (a.eventDate.toDate && typeof a.eventDate.toDate === 'function') dateA = a.eventDate.toDate();
-                          else if (typeof a.eventDate === 'string') dateA = new Date(a.eventDate);
-                          else if (a.eventDate.seconds) dateA = new Date(a.eventDate.seconds * 1000 + (a.eventDate.nanoseconds || 0) / 1000000);
-                          else dateA = new Date(a.eventDate);
-                          
-                          if (b.eventDate instanceof Date) dateB = b.eventDate;
-                          else if (b.eventDate.toDate && typeof b.eventDate.toDate === 'function') dateB = b.eventDate.toDate();
-                          else if (typeof b.eventDate === 'string') dateB = new Date(b.eventDate);
-                          else if (b.eventDate.seconds) dateB = new Date(b.eventDate.seconds * 1000 + (b.eventDate.nanoseconds || 0) / 1000000);
-                          else dateB = new Date(b.eventDate);
-                        } catch (e) {
-                          return 0;
-                        }
-                        return dateB - dateA;
-                      });
-                      
-                      const mostRecentBooking = sortedBookings[0];
-                      
-                      let displayDate;
-                      try {
-                        if (mostRecentBooking.eventDate instanceof Date) displayDate = mostRecentBooking.eventDate;
-                        else if (mostRecentBooking.eventDate.toDate && typeof mostRecentBooking.eventDate.toDate === 'function') displayDate = mostRecentBooking.eventDate.toDate();
-                        else if (typeof mostRecentBooking.eventDate === 'string') displayDate = new Date(mostRecentBooking.eventDate);
-                        else if (mostRecentBooking.eventDate.seconds) displayDate = new Date(mostRecentBooking.eventDate.seconds * 1000 + (mostRecentBooking.eventDate.nanoseconds || 0) / 1000000);
-                        else displayDate = new Date(mostRecentBooking.eventDate);
-                      } catch (e) {
-                        displayDate = new Date();
-                      }
+                      const todayStart = new Date();
+                      todayStart.setHours(0, 0, 0, 0);
+                      const upcoming = bookings
+                        .filter((b) => {
+                          const d = toDate(b.eventDate);
+                          return d && d >= todayStart;
+                        })
+                        .sort((a, b) => (toDate(a.eventDate) || 0) - (toDate(b.eventDate) || 0));
+                      const pool = upcoming.length > 0
+                        ? upcoming
+                        : [...bookings].sort((a, b) => (toDate(b.eventDate) || 0) - (toDate(a.eventDate) || 0));
+                      const mostRecentBooking = pool[0];
+                      const displayDate = toDate(mostRecentBooking.eventDate);
                       
                       return (
                         <div key={mostRecentBooking.id} className="event-item">
@@ -451,7 +414,7 @@ Thank you for booking with R&D - Run and Develop!
                   ) : (
                     <div className="no-events-container">
                       <p className="no-events-message">No upcoming events.</p>
-                      <button className="book-event-btn" onClick={() => navigate('/plans')}>
+                      <button className="book-event-btn" onClick={() => navigate('/user-events')}>
                         Find Events
                       </button>
                     </div>
@@ -466,9 +429,11 @@ Thank you for booking with R&D - Run and Develop!
                   <h3>My Plan</h3>
                 </div>
                 <div className="plan-section">
-                  {bookings && bookings.some(booking => !booking.isFreeTrial) ? (
+                  {bookings && bookings.some((booking) => !isFreeTrialBooking(booking)) ? (
                     (() => {
-                      const paidBookings = bookings.filter(b => !b.isFreeTrial);
+                      const paidBookings = bookings
+                        .filter((b) => !isFreeTrialBooking(b))
+                        .sort((a, b) => (toDate(b.bookingDate || b.createdAt) || 0) - (toDate(a.bookingDate || a.createdAt) || 0));
                       if (paidBookings.length > 0) {
                         const mostRecentPaidBooking = paidBookings[0];
                         return (
@@ -657,8 +622,7 @@ Thank you for booking with R&D - Run and Develop!
                       <strong>Phone:</strong> {user?.phone || user?.phoneNumber || fullScreenTicket?.phoneNumber || 'Phone not available'}
                     </p>
                     <p style={{ margin: '0.5rem 0', color: '#ccc', fontSize: '1rem' }}>
-                      <strong>Booking Date:</strong> 
-                      {fullScreenTicket?.bookingDate ? formatDate(new Date(fullScreenTicket.bookingDate)) : 'Date not available'}
+                      <strong>Booking Date:</strong> {formatDate(fullScreenTicket?.bookingDate)}
                     </p>
                     <p style={{ margin: '0.5rem 0', color: '#ccc', fontSize: '1rem' }}>
                       <strong>User ID:</strong> {fullScreenTicket?.userId || 'Not available'}

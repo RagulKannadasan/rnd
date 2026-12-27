@@ -4,6 +4,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import { auth, db } from '../../firebase';
 import firebaseService from '../../services/firebaseService';
+import { getNormalizedPhone } from '../../utils/authFetch';
 import { formatDate } from '../../utils/dateUtils';
 
 import './UserEventsPage.css';
@@ -28,13 +29,12 @@ function UserEventsPage() {
       
         const userObject = {
           uid: currentUser.uid,
-          name: currentUser.displayName || userData.displayName || 'User',
+          name: currentUser.displayName || userData.displayName || userData.fullName || 'User',
           email: currentUser.email || userData.email,
-          phoneNumber: currentUser.phoneNumber || userData.phoneNumber || '',
+          phoneNumber: getNormalizedPhone(currentUser, userData),
         };
         
         setUser(userObject);
-        await fetchUserBookings(currentUser.uid);
       } else {
         setUser(null);
         setUserBookings([]);
@@ -90,56 +90,15 @@ function UserEventsPage() {
         shouldTriggerRefresh = true;
       }
       
-      // Check if 24 hours have passed since last booking and trigger refresh if so
-      const localBookings = JSON.parse(localStorage.getItem('eventBookings') || '[]');
-      if (localBookings.length > 0) {
-        // Get current time
-        const now = new Date();
-        const twentyFourHoursAgo = new Date(now.getTime() - (24 * 60 * 60 * 1000)); // 24 hours ago
-        
-        // Check if all bookings are older than 24 hours
-        const allBookingsOlder = localBookings.every(booking => {
-          // Skip free trial bookings
-          if (booking.mode === 'free_trial') {
-            return true;
-          }
-          
-          const bookingDate = booking.bookingDate || booking.createdAt;
-          if (bookingDate) {
-            let bookingTime;
-            if (bookingDate.toDate && typeof bookingDate.toDate === 'function') {
-              bookingTime = bookingDate.toDate();
-            } else if (bookingDate instanceof Date) {
-              bookingTime = bookingDate;
-            } else {
-              bookingTime = new Date(bookingDate);
-            }
-            
-            return bookingTime < twentyFourHoursAgo;
-          }
-          
-          return true;
-        });
-        
-        // If all bookings are older than 24 hours, trigger refresh
-        if (allBookingsOlder) {
-          shouldTriggerRefresh = true;
-        }
-      }
-      
-      // Only trigger refresh if needed
+      // Trigger refresh only when explicit flags are set (removes 24h infinite refresh loop)
       if (shouldTriggerRefresh) {
         setLastRefresh(Date.now());
       }
     };
 
-    // Check immediately when component mounts
     checkForRefresh();
-
-    // Check less frequently (every 5 seconds) to reduce performance impact
-    const interval = setInterval(checkForRefresh, 5000);
-    
-    return () => clearInterval(interval);
+    window.addEventListener('storage', checkForRefresh);
+    return () => window.removeEventListener('storage', checkForRefresh);
   }, []);
 
   // Add auto-refresh when page becomes visible
@@ -188,7 +147,8 @@ function UserEventsPage() {
         getEventName(event).toLowerCase().includes('weekly community run')
       ).map(event => ({
         ...event,
-        id: String(event.id), // Ensure ID is a string for consistent comparison
+        id: String(event.id),
+        title: event.title || event.name || 'Weekly Community Run',
         image: event.image || event.imageUrl || event.imageURL || event.imagePath || event.image_path
       }));
 
@@ -216,36 +176,8 @@ function UserEventsPage() {
     } catch (err) {
       console.error('Error fetching events:', err);
       setError('Failed to load events. Please try again later.');
-      
-      // Use placeholder data in case of error
-      setUpcomingEvents([
-        {
-          id: '1',
-          name: 'Weekly Community Run',
-          date: '2025-10-25T07:00:00',
-          time: '07:00 AM',
-          location: 'C3 Cafe, City Park',
-          description: 'Join fellow runners for an unforgettable experience.',
-          image: '/upcoming-events.jpeg',
-          status: 'Open for Registration',
-          participants: 25,
-          maxParticipants: 50,
-        }
-      ]);
-      
-      setPastEvents([
-        {
-          id: '101',
-          name: 'Weekly Community Run',
-          date: '2025-09-15T07:00:00',
-          time: '07:00 AM',
-          location: 'City Stadium',
-          description: 'A fun-filled sprint event to kickstart the summer.',
-          image: '/summer-sprint.jpg',
-          participants: 120,
-          maxParticipants: 150,
-        }
-      ]);
+      setUpcomingEvents([]);
+      setPastEvents([]);
     } finally {
       setLoading(false);
     }

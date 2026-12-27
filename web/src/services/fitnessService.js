@@ -1,16 +1,5 @@
 // Fitness tracking service for database operations
-import { 
-  doc, 
-  getDoc, 
-  setDoc, 
-  updateDoc, 
-  collection, 
-  addDoc, 
-  query, 
-  where, 
-  getDocs,
-  serverTimestamp
-} from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, addDoc, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 
 class FitnessService {
@@ -300,22 +289,33 @@ class FitnessService {
     }
   }
 
-  // Calculate BMR (Basal Metabolic Rate)
+  async deleteMeal(mealId) {
+    if (!mealId) throw new Error('mealId is required');
+    await deleteDoc(doc(db, this.COLLECTIONS.MEAL_LOGS, mealId));
+    return { success: true };
+  }
+
+  async deleteWorkout(workoutId) {
+    if (!workoutId) throw new Error('workoutId is required');
+    await deleteDoc(doc(db, this.COLLECTIONS.WORKOUT_LOGS, workoutId));
+    return { success: true };
+  }
+
+  // Calculate BMR (Basal Metabolic Rate) — accepts weight or currentWeight
   calculateBMR(profile) {
-    const { age, gender, height, weight } = profile;
+    const { age, gender, height } = profile || {};
+    const weight = (profile && (profile.weight || profile.currentWeight)) || 0;
     
     if (!age || !gender || !height || !weight) return 2200;
 
-    let bmr;
     if (gender === 'male') {
-      // Mifflin-St Jeor Equation for men
-      bmr = Math.round(10 * weight + 6.25 * height - 5 * age + 5);
-    } else {
-      // Mifflin-St Jeor Equation for women
-      bmr = Math.round(10 * weight + 6.25 * height - 5 * age - 161);
+      return Math.round(10 * weight + 6.25 * height - 5 * age + 5);
     }
-
-    return bmr;
+    if (gender === 'female') {
+      return Math.round(10 * weight + 6.25 * height - 5 * age - 161);
+    }
+    // Neutral midpoint for non-binary / unspecified gender
+    return Math.round(10 * weight + 6.25 * height - 5 * age - 78);
   }
 
   // Calculate TDEE (Total Daily Energy Expenditure)

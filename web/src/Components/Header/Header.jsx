@@ -3,7 +3,7 @@ import Logo from '../../assets/redlogo.png';
 import './Header.css';
 import { Link as ScrollLink } from 'react-scroll';
 import Bars from '../../assets/bars.png';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { FaChevronDown } from 'react-icons/fa';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../../firebase';
@@ -147,7 +147,7 @@ const Header = () => {
           </li>
           <li onClick={() => navigate('/events')}>Events</li>
           <li>
-            <ScrollLink to="plans" spy={true} smooth={true} duration={500} offset={-80}>
+            <ScrollLink to="plans-section" spy={true} smooth={true} duration={500} offset={-80}>
               Membership
             </ScrollLink>
           </li>
@@ -178,7 +178,7 @@ const Header = () => {
 
       {/* Mobile Drawer */}
       {isMobile && (
-        <div className={`mobile-drawer ${menuOpened ? 'open' : ''}`} role="dialog" aria-modal="true">
+        <div className={`mobile-drawer ${menuOpened ? 'open' : ''}`} role="dialog" aria-modal="true" aria-hidden={!menuOpened}>
           <div className="drawer-topbar">
             <div className="drawer-logo">
               <img src={Logo} alt="Run & Develop" />
@@ -208,8 +208,10 @@ const Header = () => {
               </button>
               {openPrograms && (
                 <div className="drawer-submenu">
-                  <Link to="/programs" onClick={closeDrawer}>All Programs</Link>
-                  <ScrollLink to="plans" spy={true} smooth={true} duration={500} offset={-80} onClick={closeDrawer}>
+                  <ScrollLink to="programs" spy={true} smooth={true} duration={500} offset={-80} onClick={closeDrawer}>
+                    All Programs
+                  </ScrollLink>
+                  <ScrollLink to="plans-section" spy={true} smooth={true} duration={500} offset={-80} onClick={closeDrawer}>
                     Membership
                   </ScrollLink>
                 </div>

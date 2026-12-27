@@ -1,13 +1,16 @@
 import React from 'react';
+import ScrollToTop from '../LegalPage/ScrollToTop';
 import './RefundPolicy.css';
 
 const RefundPolicy = () => {
   return (
-    <div className="refund-policy-container">
+    <>
+      <ScrollToTop />
+      <div className="refund-policy-container">
       <article className="refund-policy-content">
         <header className="refund-policy-header">
           <h1>Refund Policy</h1>
-          <p><strong>Last updated:</strong> January 2, 2026</p>
+          <p><strong>Last updated:</strong> December 28, 2026</p>
         </header>
         
         <main className="refund-policy-body">
@@ -21,9 +24,10 @@ const RefundPolicy = () => {
           <section className="policy-section">
             <h2>Non-Refundable Payments</h2>
             <p>
-              All payments made for subscriptions, plans, and services on R&D Run and Develop 
-              are final and non-refundable. Once payment is processed, no refunds will be provided 
-              under any circumstances.
+              All payments made for subscriptions, plans, and services on R&amp;D Run and Develop 
+              are final and non-refundable for change of mind or no-shows. However, if an event is 
+              cancelled by the organizer, we will provide either a refund or a slot transfer to an 
+              upcoming event.
             </p>
           </section>
           
@@ -74,6 +78,7 @@ const RefundPolicy = () => {
         </main>
       </article>
     </div>
+    </>
   );
 };
 

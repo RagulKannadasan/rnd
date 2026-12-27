@@ -26,31 +26,31 @@ const TabManager = () => {
   
   const [mountedTabs, setMountedTabs] = useState(initialTabs);
 
-  // Queue rendering for remaining tabs
+  // Queue mounting remaining tabs once after entering any swipeable route
   useEffect(() => {
-    // Only start queueing if we are on one of the main tabs
-    if (!SWIPEABLE_ROUTES.includes(location.pathname)) return;
+    if (!SWIPEABLE_ROUTES.includes(location.pathname)) return undefined;
+    setMountedTabs((prev) => {
+      if (prev.has(location.pathname)) return prev;
+      const next = new Set(prev);
+      next.add(location.pathname);
+      return next;
+    });
 
-    const tabsToMount = SWIPEABLE_ROUTES.filter(path => !mountedTabs.has(path));
-    const timerIds = [];
-    
-    if (tabsToMount.length > 0) {
-      tabsToMount.forEach((path, index) => {
-        const id = setTimeout(() => {
-          setMountedTabs(prev => {
-            const next = new Set(prev);
-            next.add(path);
-            return next;
-          });
-        }, 1500 + (index * 800)); // Delay initial load by 1.5s, then stagger by 800ms
-        timerIds.push(id);
-      });
-    }
+    const tabsToMount = SWIPEABLE_ROUTES.filter((path) => path !== location.pathname);
+    const timerIds = tabsToMount.map((path, index) =>
+      setTimeout(() => {
+        setMountedTabs((prev) => {
+          if (prev.has(path)) return prev;
+          const next = new Set(prev);
+          next.add(path);
+          return next;
+        });
+      }, 1800 + index * 800)
+    );
 
     return () => {
-      timerIds.forEach(id => clearTimeout(id));
+      timerIds.forEach((id) => clearTimeout(id));
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname]);
 
   const activeIndex = SWIPEABLE_ROUTES.indexOf(location.pathname);
@@ -87,7 +87,7 @@ const TabManager = () => {
   };
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100vh', overflow: 'hidden', backgroundColor: '#1a1a1a' }}>
+    <div style={{ position: 'relative', width: '100%', height: '100dvh', overflow: 'hidden', backgroundColor: '#1a1a1a' }}>
       <DashboardNav />
       {mountedTabs.has('/dashboard') && (
         <div style={getTabStyle('/dashboard')}>
@@ -98,28 +98,28 @@ const TabManager = () => {
       )}
       {mountedTabs.has('/community') && (
         <div style={getTabStyle('/community')}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<LoadingRunner />}>
             <Community />
           </Suspense>
         </div>
       )}
       {mountedTabs.has('/user-events') && (
         <div style={getTabStyle('/user-events')}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<LoadingRunner />}>
             <UserEventsPage />
           </Suspense>
         </div>
       )}
       {mountedTabs.has('/plans') && (
         <div style={getTabStyle('/plans')}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<LoadingRunner />}>
             <PlansPage />
           </Suspense>
         </div>
       )}
       {mountedTabs.has('/fitness') && (
         <div style={getTabStyle('/fitness')}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<LoadingRunner />}>
             <FitnessTracker />
           </Suspense>
         </div>

@@ -1,27 +1,35 @@
-
 {
   "short_name": "R&D",
-  "name": "R&D",
-  "description": "Run and Develop - Fitness and Community App",
+  "name": "R&D - Run and Develop",
+  "description": "Run and Develop - Fitness and Running Community App",
   "icons": [
     {
       "src": "/logo192.png",
       "type": "image/png",
-      "sizes": "192x192"
+      "sizes": "192x192",
+      "purpose": "any"
+    },
+    {
+      "src": "/logo192.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "maskable"
     },
     {
       "src": "/logo512.png",
       "type": "image/png",
       "sizes": "512x512",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/logo512.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "maskable"
     }
   ],
   "start_url": "/",
   "display": "standalone",
   "theme_color": "#F15A24",
-  "background_color": "#3c3f45",
-  "prefer_related_applications": false,
-  "orientation": "portrait",
-  "scope": "/",
-  "lang": "en"
+  "background_color": "#1a1a1a"
 }

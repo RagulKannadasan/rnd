@@ -45,23 +45,17 @@ class FirebaseService {
           ...profileData,
           updatedAt: serverTimestamp()
         });
-        console.log('User profile updated successfully');
       } else {
-        // Create new user
+        // Create new user with merge to avoid clobbering concurrent writes
         await setDoc(userRef, {
           ...profileData,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
           isActive: true
-        });
+        }, { merge: true });
         
-        // Initialize default achievements
+        // Initialize default achievements (userStatistics is server-managed)
         await this.initializeUserAchievements(userId);
-        
-        // Initialize user statistics
-        await this.initializeUserStatistics(userId);
-        
-        console.log('New user profile created successfully');
       }
       
       return { success: true, message: 'Profile saved successfully' };
@@ -268,7 +262,7 @@ class FirebaseService {
         monthlyStats: {},
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
-      });
+      }, { merge: true });
       
       return { success: true };
     } catch (error) {
@@ -286,8 +280,7 @@ class FirebaseService {
         return statsSnap.data();
       }
       
-      // If no statistics exist, initialize them
-      await this.initializeUserStatistics(userId);
+      // Return defaults without attempting client-side writes (userStatistics is server-managed)
       return {
         totalRuns: 0,
         totalDistance: 0,
@@ -517,20 +510,6 @@ class FirebaseService {
     }
   }
 
-  // Check if phone number already exists
-  async isPhoneNumberExists(phoneNumber) {
-    try {
-      const usersRef = collection(db, this.COLLECTIONS.USERS);
-      const q = query(usersRef, where('phone', '==', phoneNumber));
-      const querySnapshot = await getDocs(q);
-      
-      return !querySnapshot.empty;
-    } catch (error) {
-      console.error('Error checking phone number:', error);
-      throw new Error('Failed to check phone number: ' + error.message);
-    }
-  }
-
   // Event Management
   async getUpcomingEvents() {
     try {
@@ -648,17 +627,22 @@ class FirebaseService {
     }
   }
 
-  // Image Upload
+  // Image Upload with type/size validation and collision-free sanitized name
   async uploadImage(imageFile, folder) {
     try {
-      console.log('Attempting to upload image:', imageFile.name, 'to folder:', folder);
-      const storageRef = ref(storage, `${folder}/${imageFile.name}`);
-      console.log('Storage reference created:', storageRef.fullPath);
-      const uploadTask = await uploadBytes(storageRef, imageFile);
-      console.log('Upload task completed:', uploadTask);
-      const downloadURL = await getDownloadURL(storageRef);
-      console.log('Download URL obtained:', downloadURL);
-      return downloadURL;
+      const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+      if (!imageFile || !allowedTypes.includes(imageFile.type)) {
+        throw new Error('Only JPEG, PNG, WebP, or GIF images are allowed.');
+      }
+      if (imageFile.size > 5 * 1024 * 1024) {
+        throw new Error('Image must be 5 MB or smaller.');
+      }
+      const safeFolder = String(folder || 'uploads').replace(/[^a-zA-Z0-9/_-]/g, '');
+      const safeName = String(imageFile.name || 'image').replace(/[^a-zA-Z0-9._-]/g, '_');
+      const uniqueName = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${safeName}`;
+      const storageRef = ref(storage, `${safeFolder}/${uniqueName}`);
+      await uploadBytes(storageRef, imageFile);
+      return await getDownloadURL(storageRef);
     } catch (error) {
       console.error('Error uploading image:', error);
       throw new Error('Failed to upload image: ' + error.message);

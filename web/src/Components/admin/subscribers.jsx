@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { collection, getDocs, doc, updateDoc, serverTimestamp, query, orderBy, where, getDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { formatDate } from '../../utils/dateUtils';
+import { formatDate, toDate } from '../../utils/dateUtils';
 import './subscribers.css'; // Import the new stylesheet
 import LoadingRunner from '../LoadingRunner/LoadingRunner';
 
@@ -1286,29 +1286,13 @@ const Subscribers = () => {
                     <div className="detail-row">
                       <span className="detail-label">Joined:</span>
                       <span className="detail-value">
-                        {userDetails?.createdAt ? 
-                          (userDetails.createdAt instanceof Date ? 
-                            formatDate(userDetails.createdAt) : 
-                            formatDate(new Date(userDetails.createdAt.seconds * 1000))) : 
-                          (selectedUser?.joinDate ? 
-                            formatDate(selectedUser.joinDate) : 
-                            'N/A')}
+                        {formatDate(toDate(userDetails?.createdAt) || toDate(selectedUser?.joinDate))}
                       </span>
                     </div>
                     <div className="detail-row">
                       <span className="detail-label">Last Active:</span>
                       <span className="detail-value">
-                        {userDetails?.updatedAt ? 
-                          (userDetails.updatedAt instanceof Date ? 
-                            formatDate(userDetails.updatedAt) : 
-                            formatDate(new Date(userDetails.updatedAt.seconds * 1000))) : 
-                          (userDetails?.createdAt ? 
-                            (userDetails.createdAt instanceof Date ? 
-                              formatDate(userDetails.createdAt) : 
-                              formatDate(new Date(userDetails.createdAt.seconds * 1000))) : 
-                            (selectedUser?.lastActive ? 
-                              formatDate(selectedUser.lastActive) : 
-                              'N/A'))}
+                        {formatDate(toDate(userDetails?.updatedAt) || toDate(userDetails?.createdAt) || toDate(selectedUser?.lastActive))}
                       </span>
                     </div>
                     <div className="detail-row">

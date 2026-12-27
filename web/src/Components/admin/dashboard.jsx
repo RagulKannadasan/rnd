@@ -23,7 +23,7 @@ const StatCard = ({ title, value, icon, tag, tagText, trend }) => (
 );
 
 // --- Main Dashboard Component ---
-const Dashboard = () => {
+const Dashboard = ({ setActiveTab }) => {
   const [stats, setStats] = useState({
     totalUsers: 0,
     activeUsers: 0,
@@ -160,36 +160,24 @@ const Dashboard = () => {
           />
         </div>
 
-        {/* --- Right Side: Chart Card --- */}
+        {/* --- Right Side: Quick Overview Card (removed external Imgur placeholder) --- */}
         <div className="chart-card-container">
           <div className="chart-card">
             <div className="chart-header">
-              <h2 className="chart-title">BAR CHART</h2>
-              <div className="chart-menu">≡</div>
+              <h2 className="chart-title">ACTIVITY SUMMARY</h2>
             </div>
-            <div className="chart-body">
-              {/* This is a static placeholder as in the design */}
-              <img 
-                src="https://i.imgur.com/rGf4gB1.png" 
-                alt="Combination Chart" 
-                className="chart-placeholder-img"
-              />
+            <div className="chart-body" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '0.75rem', padding: '1.5rem', color: '#ccc' }}>
+              <p>User statistics are aggregated server-side via <code>/api/cron/update-stats</code>.</p>
+              <button
+                type="button"
+                className="admin-btn primary"
+                onClick={() => setActiveTab && setActiveTab('analytics')}
+              >
+                Open Analytics
+              </button>
             </div>
           </div>
         </div>
-      </div>
-      
-      {/* Add manual stats update buttons */}
-      <div style={{ marginTop: '30px', textAlign: 'center' }}>
-        <p style={{ 
-          marginTop: '12px', 
-          fontSize: '14px', 
-          color: '#666',
-          fontFamily: 'sans-serif'
-        }}>
-          <strong>Update User Stats</strong>: Updates statistics for events that occurred more than 6 hours ago.
-          {/* Removed the explanation for the 2km button */}
-        </p>
       </div>
     </div>
   );

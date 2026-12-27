@@ -93,7 +93,7 @@ const Footer = () => {
               <a href="https://www.instagram.com/run_and_develop?igsh=MW9pdzV0YXBlZGZtaA==" className="social-link" aria-label="Instagram" target="_blank" rel="noopener noreferrer">
                 <FaInstagram />
               </a>
-              <a href="mailto:runanddevelop@gmail.com" className="social-link" aria-label="Email" target="_blank" rel="noopener noreferrer">
+              <a href="mailto:runanddevelop@gmail.com" className="social-link" aria-label="Email">
                 <FaEnvelope />
               </a>
               <a href="https://www.youtube.com/@RunAnddevelop" className="social-link" aria-label="YouTube" target="_blank" rel="noopener noreferrer">
@@ -134,7 +134,7 @@ const Footer = () => {
         {/* Bottom Bar */}
         <div className="footer-bottom">
           <div className="footer-bottom-content">
-            <p>&copy; 2025 RunAndDevelop. All rights reserved.</p>
+            <p>&copy; {new Date().getFullYear()} RunAndDevelop. All rights reserved.</p>
             <div className="footer-bottom-links">
               <Link to="/privacy">Privacy</Link>
               <Link to="/terms">Terms</Link>

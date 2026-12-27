@@ -10,24 +10,25 @@ import { db } from '../../firebase';
  * @returns {Array} - Array of mention objects with userId and username
  */
 export const extractMentions = (text, users) => {
-  // Handle case where users is undefined or not an array
   if (!text || !users || !Array.isArray(users)) return [];
-  
-  const mentionRegex = /@(\w+)/g;
+
+  // Match @names supporting spaces/dots/hyphens and case-insensitive displayName lookup
+  const mentionRegex = /@([\w][\w.-]*)/g;
   const mentions = [];
   let match;
-  
+
   while ((match = mentionRegex.exec(text)) !== null) {
     const username = match[1];
-    const user = users.find(u => u.displayName === username);
+    const usernameLower = username.toLowerCase();
+    const user = users.find((u) => String(u.displayName || '').toLowerCase() === usernameLower);
     if (user) {
       mentions.push({
         userId: user.id,
-        username: username
+        username: user.displayName || username
       });
     }
   }
-  
+
   return mentions;
 };
 
@@ -38,17 +39,17 @@ export const extractMentions = (text, users) => {
  * @returns {Array} - Array of text segments and Mention components
  */
 export const parseMentions = (text, users) => {
-  // Handle case where users is undefined or not an array
   if (!text || !users || !Array.isArray(users)) return text || '';
-  
-  const mentionRegex = /@(\w+)/g;
+
+  const mentionRegex = /@([\w][\w.-]*)/g;
   const parts = [];
   let lastIndex = 0;
   let match;
-  
+
   while ((match = mentionRegex.exec(text)) !== null) {
     const username = match[1];
-    const user = users.find(u => u.displayName === username);
+    const usernameLower = username.toLowerCase();
+    const user = users.find((u) => String(u.displayName || '').toLowerCase() === usernameLower);
     
     // Add text before the mention
     if (match.index > lastIndex) {

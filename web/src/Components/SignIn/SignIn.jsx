@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { signInWithPhoneNumber, RecaptchaVerifier, GoogleAuthProvider, signInWithPopup } from "firebase/auth";
 import { auth } from "../../firebase";
-import { useNavigate } from "react-router-dom";
-import firebaseService from "../../services/firebaseService";
+import { Link, useNavigate } from "react-router-dom";
+import { FcGoogle } from "react-icons/fc";
 import Notification from "../Notification/Notification";
 import "./SignIn.css";
 
@@ -111,15 +111,11 @@ const SignIn = () => {
   }, [phoneNumber]);
 
   useEffect(() => {
-    let interval = null;
-    if (timer > 0) {
-      interval = setInterval(() => {
-        setTimer((prev) => prev - 1);
-      }, 1000);
-    } else if (interval) {
-      clearInterval(interval);
-    }
-    return () => clearInterval(interval);
+    if (timer <= 0) return undefined;
+    const timeout = setTimeout(() => {
+      setTimer((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timeout);
   }, [timer]);
 
   useEffect(() => {
@@ -141,27 +137,14 @@ const SignIn = () => {
     setError(null);
     
     try {
-      // Validate phone number format
+      // Validate phone number format (authenticate via Firebase Phone Auth directly; no unauthenticated users query)
       if (!/^[6-9]\d{9}$/.test(phoneNumber)) {
         showNotification("Please enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.", "error");
         setIsSendingOtp(false);
         return;
       }
 
-      // Check if phone number exists in the database
-      const phoneExists = await firebaseService.isPhoneNumberExists(phoneNumber);
-      if (!phoneExists) {
-        showNotification("This phone number is not registered. Please sign up first.", "warning not-registered");
-        // Navigate to sign up page after a short delay
-        setTimeout(() => {
-          navigate("/SignUp");
-        }, 2000);
-        setIsSendingOtp(false);
-        return;
-      }
-
       const fullPhoneNumber = "+91" + phoneNumber;
-      console.log("Attempting to send OTP to:", fullPhoneNumber);
       
       // Check if Firebase auth is properly initialized
       if (!auth) {
@@ -170,17 +153,12 @@ const SignIn = () => {
 
       // Ensure recaptcha is ready
       if (!window.recaptchaVerifier) {
-        // Try to reinitialize recaptcha
         try {
           if (recaptchaContainerRef.current) {
             window.recaptchaVerifier = new RecaptchaVerifier(auth, recaptchaContainerRef.current, {
               'size': 'invisible',
-              'callback': (response) => {
-                console.log("Recaptcha verified during reinit");
-              },
+              'callback': () => {},
               'expired-callback': () => {
-                // Response expired, reset the recaptcha
-                console.log("Recaptcha expired during reinit");
                 showNotification("Recaptcha expired. Please try again.", "error");
               },
               'error-callback': (error) => {
@@ -199,12 +177,6 @@ const SignIn = () => {
           return;
         }
       }
-
-      // Debug: Log auth and recaptcha verifier state
-      console.log("Auth object:", auth);
-      console.log("Recaptcha verifier:", window.recaptchaVerifier);
-      console.log("Firebase app name:", auth.app.name);
-      console.log("Firebase config:", auth.app.options);
 
       const result = await signInWithPhoneNumber(auth, fullPhoneNumber, window.recaptchaVerifier);
       setConfirmationResult(result);
@@ -279,15 +251,20 @@ const SignIn = () => {
   };
   
   const handlePaste = (e) => {
-    const pastedData = e.clipboardData.getData('text').slice(0, 6);
-    if (/^\d+$/.test(pastedData)) {
-      const newOtp = pastedData.split('');
-      setOtp(newOtp);
-      setTimeout(() => {
-          otpInputs.current[newOtp.length - 1].focus();
-      }, 0);
-    }
     e.preventDefault();
+    const pastedData = (e.clipboardData.getData('text') || '').trim().replace(/\D/g, '').slice(0, 6);
+    if (!pastedData) return;
+    const newOtp = Array(6).fill('');
+    for (let i = 0; i < pastedData.length; i++) {
+      newOtp[i] = pastedData[i];
+    }
+    setOtp(newOtp);
+    const focusIdx = Math.min(pastedData.length - 1, 5);
+    setTimeout(() => {
+      if (otpInputs.current[focusIdx]) {
+        otpInputs.current[focusIdx].focus();
+      }
+    }, 0);
   };
 
   const handleVerifyOtp = async (e) => {
@@ -402,10 +379,10 @@ const SignIn = () => {
                   id="phone"
                   name="phone"
                   value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
+                  onChange={(e) => setPhoneNumber(e.target.value.replace(/\D/g, '').slice(0, 10))}
                   required
                   placeholder="ENTER YOUR NUMBER"
-                  disabled={confirmationResult}
+                  disabled={Boolean(confirmationResult)}
                   maxLength="10"
                 />
               </div>
@@ -422,11 +399,12 @@ const SignIn = () => {
 
           <div className="otp-section">
             <div className="form-group otp-input-group">
-              <label htmlFor="otp-container">OTP</label>
-              <div className="otp-container">
+              <label htmlFor="otp-input-0">OTP</label>
+              <div className="otp-container" id="otp-container">
                 {otp.map((digit, index) => (
                   <input
                     key={index}
+                    id={index === 0 ? 'otp-input-0' : undefined}
                     type="tel"
                     maxLength="1"
                     className={`otp-input ${digit !== '' ? 'filled' : ''}`}
@@ -454,10 +432,10 @@ const SignIn = () => {
           {/* Changed from display:none to visibility:hidden to keep element in DOM */}
           <div id="recaptcha-container" ref={recaptchaContainerRef} style={{ visibility: 'hidden', position: 'absolute' }}></div>
           <div className="signup-link">
-            Don't have an account? <a href="/SignUp">Sign up</a>
+            Don&apos;t have an account? <Link to="/signup">Sign up</Link>
           </div>
           <div className="admin-link">
-            <a href="/admin" className="btn-admin">Admin Login</a>
+            <Link to="/admin" className="btn-admin">Admin Login</Link>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', margin: '20px 0' }}>
@@ -472,7 +450,7 @@ const SignIn = () => {
             onClick={handleGoogleSignIn}
             style={{ backgroundColor: '#fff', color: '#000', marginTop: '0', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '10px' }}
           >
-            <img src="https://upload.wikimedia.org/wikipedia/commons/5/53/Google_%22G%22_Logo.svg" alt="Google" style={{ width: '20px', height: '20px' }} />
+            <FcGoogle size={20} aria-hidden="true" />
             Continue with Google
           </button>
         </form>

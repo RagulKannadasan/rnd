@@ -1,9 +1,15 @@
+const crypto = require('crypto');
 const { getRazorpay } = require('./_lib/razorpay');
-const { handleOptions, requireMethod, parseJsonBody } = require('./_lib/http');
+const { handleOptions, requireMethod, parseJsonBody, sanitizeText } = require('./_lib/http');
+const { verifyAuth } = require('./_lib/auth');
+const { resolveCatalogItem } = require('./_lib/catalog');
 
 module.exports = async function handler(req, res) {
   if (handleOptions(req, res)) return;
   if (!requireMethod(req, res, 'POST')) return;
+
+  const user = await verifyAuth(req, res);
+  if (!user) return;
 
   const { razorpay, config } = getRazorpay();
   if (!razorpay) {
@@ -14,31 +20,41 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const { amount, currency, eventId, userId, eventName } = await parseJsonBody(req);
+    const body = await parseJsonBody(req);
+    const eventId = sanitizeText(body.eventId, 120);
+    const eventName = sanitizeText(body.eventName, 120);
 
-    if (!amount || !currency || !eventId || !userId) {
+    if (!eventId && !eventName) {
       return res.status(400).json({
         error: 'Missing required fields',
-        message: 'Missing required fields: amount, currency, eventId, userId',
+        message: 'eventId or eventName is required',
       });
     }
 
-    const numericAmount = Number(amount);
-    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+    // Authoritative server-side price lookup (never trust client-supplied amount/userId)
+    const item = await resolveCatalogItem(eventId, eventName);
+    if (!item) {
+      return res.status(404).json({
+        error: 'Item not found',
+        message: 'Could not find a valid paid plan or event for checkout.',
+      });
+    }
+    if (item.isFreeTrial || item.amountPaise <= 0) {
       return res.status(400).json({
-        error: 'Invalid amount',
-        message: 'Amount must be greater than zero',
+        error: 'Invalid paid item',
+        message: 'Free trial bookings must use /api/bookings/free-trial.',
       });
     }
 
+    const receipt = `rcpt_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const order = await razorpay.orders.create({
-      amount: Math.round(numericAmount),
-      currency,
-      receipt: `receipt_order_${Date.now()}`,
+      amount: item.amountPaise,
+      currency: item.currency,
+      receipt,
       notes: {
-        eventId,
-        userId,
-        eventName: eventName || 'Event',
+        eventId: item.eventId,
+        userId: user.uid,
+        eventName: item.eventName,
         mode: config.mode,
       },
     });
@@ -47,27 +63,18 @@ module.exports = async function handler(req, res) {
       id: order.id,
       currency: order.currency,
       amount: order.amount,
+      eventId: item.eventId,
+      eventName: item.eventName,
     });
   } catch (error) {
-    console.error('Error creating Razorpay order:', error);
+    console.error('Error creating Razorpay order:', error.message);
 
     if (error.statusCode === 401) {
-      return res.status(401).json({
-        error: 'Authentication failed',
-        message: 'Invalid Razorpay credentials. Please check the API keys.',
-        statusCode: 401,
-      });
+      return res.status(401).json({ error: 'Authentication failed', message: 'Invalid Razorpay credentials.' });
     }
-    if (error.statusCode) {
-      return res.status(error.statusCode).json({
-        error: 'Razorpay API error',
-        message: (error.error && (error.error.description || error.error.reason)) || error.message,
-        statusCode: error.statusCode,
-      });
+    if (error.statusCode === 400) {
+      return res.status(400).json({ error: 'Bad request', message: error.message });
     }
-    return res.status(500).json({
-      error: 'Failed to create order',
-      message: error.message || 'An unexpected error occurred while creating the payment order',
-    });
+    return res.status(500).json({ error: 'Failed to create order' });
   }
 };

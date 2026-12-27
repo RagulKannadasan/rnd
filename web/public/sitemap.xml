@@ -1,51 +1,33 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://your-domain.netlify.app/</loc>
-    <lastmod>2024-01-01</lastmod>
-    <changefreq>weekly</changefreq>
+    <loc>https://rnd-lime.vercel.app/</loc>
+    <lastmod>2026-12-28</lastmod>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://your-domain.netlify.app/events</loc>
-    <lastmod>2024-01-01</lastmod>
-    <changefreq>weekly</changefreq>
+    <loc>https://rnd-lime.vercel.app/events</loc>
+    <lastmod>2026-12-28</lastmod>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://your-domain.netlify.app/SignIn</loc>
-    <lastmod>2024-01-01</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.6</priority>
-  </url>
-  <url>
-    <loc>https://your-domain.netlify.app/dashboard</loc>
-    <lastmod>2024-01-01</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://your-domain.netlify.app/community</loc>
-    <lastmod>2024-01-01</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://your-domain.netlify.app/progress</loc>
-    <lastmod>2024-01-01</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://your-domain.netlify.app/profile</loc>
-    <lastmod>2024-01-01</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.6</priority>
-  </url>
-  <url>
-    <loc>https://your-domain.netlify.app/settings</loc>
-    <lastmod>2024-01-01</lastmod>
-    <changefreq>monthly</changefreq>
+    <loc>https://rnd-lime.vercel.app/faq</loc>
+    <lastmod>2026-12-28</lastmod>
     <priority>0.5</priority>
+  </url>
+  <url>
+    <loc>https://rnd-lime.vercel.app/privacy</loc>
+    <lastmod>2026-12-28</lastmod>
+    <priority>0.3</priority>
+  </url>
+  <url>
+    <loc>https://rnd-lime.vercel.app/terms</loc>
+    <lastmod>2026-12-28</lastmod>
+    <priority>0.3</priority>
+  </url>
+  <url>
+    <loc>https://rnd-lime.vercel.app/refund-policy</loc>
+    <lastmod>2026-12-28</lastmod>
+    <priority>0.3</priority>
   </url>
 </urlset>

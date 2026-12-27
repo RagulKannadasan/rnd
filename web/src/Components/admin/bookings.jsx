@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { collection, getDocs, query, where, orderBy } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { formatDate } from '../../utils/dateUtils';
+import { formatDate, toDate } from '../../utils/dateUtils';
 import './bookings.css';
 
 const Bookings = () => {
@@ -15,7 +15,7 @@ const Bookings = () => {
       setLoading(true);
       setError(null);
 
-      const bookingsCollectionRef = collection(db, 'contacts');
+      const bookingsCollectionRef = collection(db, 'bookings');
       let q;
 
       if (filterDays > 0) {
@@ -23,13 +23,13 @@ const Bookings = () => {
         startDate.setDate(startDate.getDate() - filterDays);
         q = query(
           bookingsCollectionRef,
-          where('createdAt', '>=', startDate),
-          orderBy('createdAt', 'desc')
+          where('bookingDate', '>=', startDate),
+          orderBy('bookingDate', 'desc')
         );
       } else {
         q = query(
           bookingsCollectionRef,
-          orderBy('createdAt', 'desc')
+          orderBy('bookingDate', 'desc')
         );
       }
 
@@ -89,8 +89,9 @@ const Bookings = () => {
             <tr>
               <th>#</th>
               <th>Name</th>
-              <th>Age</th>
-              <th>WhatsApp Number</th>
+              <th>Event</th>
+              <th>Phone Number</th>
+              <th>Status</th>
               <th>Booked on</th>
             </tr>
           </thead>
@@ -98,10 +99,11 @@ const Bookings = () => {
             {bookings.map((booking, index) => (
               <tr key={booking.id}>
                 <td>{index + 1}</td>
-                <td>{booking.FullName}</td>
-                <td>{booking.Age || 'N/A'}</td>
-                <td>{booking.Whatsapp || booking.phone || 'N/A'}</td>
-                <td>{booking.createdAt ? formatDate(new Date(booking.createdAt.seconds * 1000)) : 'N/A'}</td>
+                <td>{booking.userName || booking.FullName || 'N/A'}</td>
+                <td>{booking.eventName || 'N/A'}</td>
+                <td>{booking.phoneNumber || booking.Whatsapp || booking.phone || 'N/A'}</td>
+                <td>{booking.status || 'confirmed'}</td>
+                <td>{formatDate(toDate(booking.bookingDate || booking.createdAt))}</td>
               </tr>
             ))}
           </tbody>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import "./Plans.css";
-import { FaRunning, FaMoneyBillAlt, FaCalendarAlt, FaCreditCard, FaTimes, FaCheck, FaStar, FaQrcode } from "react-icons/fa";
+import { FaRunning, FaMoneyBillAlt, FaCalendarAlt, FaCreditCard, FaTimes, FaCheck, FaStar } from "react-icons/fa";
 import { Element } from 'react-scroll';
 import { onAuthStateChanged } from 'firebase/auth';
 import { collection, query, where, getDocs } from 'firebase/firestore';
@@ -11,68 +11,51 @@ import PlanNotification from './PlanNotification';
 import FreeTrialNotification from './FreeTrialNotification'; // Add this import
 import PaymentButton from '../Payments/PaymentButton';
 import { getCurrentUser } from '../../services/paymentService';
-import firebaseService from '../../services/firebaseService';
+import { getApiUrl } from '../../services/apiConfig';
+import { getAuthHeaders } from '../../utils/authFetch';
+import { toDate } from '../../utils/dateUtils';
 
 // Utility function to check if an event date has passed
 const isEventDatePassed = (eventDate) => {
-  if (!eventDate) return false;
-  
-  let eventTime;
-  if (eventDate.toDate && typeof eventDate.toDate === 'function') {
-    eventTime = eventDate.toDate();
-  } else if (eventDate instanceof Date) {
-    eventTime = eventDate;
-  } else {
-    eventTime = new Date(eventDate);
-  }
-  
+  const eventTime = toDate(eventDate);
+  if (!eventTime) return false;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   eventTime.setHours(0, 0, 0, 0);
-  
   return eventTime < today;
 };
 
-// Utility function to check if a booking is within the current week (5 days)
+// Check if a booking was made within the last 5 days (inclusive)
 const isBookingWithinCurrentWeek = (bookingDate) => {
-  if (!bookingDate) return false;
-  
-  let bookingTime;
-  if (bookingDate.toDate && typeof bookingDate.toDate === 'function') {
-    bookingTime = bookingDate.toDate();
-  } else if (bookingDate instanceof Date) {
-    bookingTime = bookingDate;
-  } else {
-    bookingTime = new Date(bookingDate);
-  }
-  
+  const bookingTime = toDate(bookingDate);
+  if (!bookingTime) return false;
   const today = new Date();
-  const fiveDaysFromNow = new Date(today);
-  fiveDaysFromNow.setDate(today.getDate() + 5);
-  
-  // Set time to beginning of day for comparison
-  today.setHours(0, 0, 0, 0);
-  fiveDaysFromNow.setHours(23, 59, 59, 999);
-  bookingTime.setHours(0, 0, 0, 0);
-  
-  return bookingTime >= today && bookingTime <= fiveDaysFromNow;
+  const fiveDaysAgo = new Date(today);
+  fiveDaysAgo.setDate(today.getDate() - 5);
+  fiveDaysAgo.setHours(0, 0, 0, 0);
+  today.setHours(23, 59, 59, 999);
+  return bookingTime >= fiveDaysAgo && bookingTime <= today;
 };
 
-// (removed) isBookingStillValid was unused
-
-const Plans = () => {
+const Plans = ({ isEmbedded = false }) => {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState(null);
   const [showSignUpNotification, setShowSignUpNotification] = useState(false);
   const [showPlanNotification, setShowPlanNotification] = useState(false);
   const [showFreeTrialNotification, setShowFreeTrialNotification] = useState(false); // Add this state
   const [notification, setNotification] = useState(null);
-  const [isEligibleForFreeTrial, setIsEligibleForFreeTrial] = useState(false); // Conservative default; enable after check
+  const [isEligibleForFreeTrial, setIsEligibleForFreeTrial] = useState(true);
   const [isCheckingFreeTrial, setIsCheckingFreeTrial] = useState(true);
   const [isProcessingFreeTrial, setIsProcessingFreeTrial] = useState(false);
-  // const [bookingsUpdated, setBookingsUpdated] = useState(0); // Disabled - was causing infinite loops
-  const [purchasedPlan, setPurchasedPlan] = useState(null); // State to track which plan was purchased
-  const [hasBookedThisWeek, setHasBookedThisWeek] = useState(false); // State to track if user has booked within current week
+  const [purchasedPlan, setPurchasedPlan] = useState(null);
+  const [hasBookedThisWeek, setHasBookedThisWeek] = useState(false);
+  const redirectTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
   
   // Use ref to track last processed bookings to prevent redundant processing
   const lastProcessedBookingsRef = useRef(null);
@@ -83,11 +66,13 @@ const Plans = () => {
       setIsCheckingFreeTrial(true);
       // Check if user has ANY existing free trial bookings (not just within 24 hours)
       const bookingsRef = collection(db, 'bookings');
-      const userQuery = query(bookingsRef, where('userId', '==', userId), where('mode', '==', 'free_trial'));
+      const userQuery = query(bookingsRef, where('userId', '==', userId));
       const userQuerySnapshot = await getDocs(userQuery);
-      
-      // If user has any free trial bookings, they're not eligible
-      if (!userQuerySnapshot.empty) {
+      const hasTrial = userQuerySnapshot.docs.some((d) => {
+        const data = d.data();
+        return data.isFreeTrial === true || data.mode === 'free_trial' || data.paymentMethod === 'free_trial';
+      });
+      if (hasTrial) {
         setIsEligibleForFreeTrial(false);
         return false;
       }
@@ -117,11 +102,13 @@ const Plans = () => {
           }
         }
         
-        const phoneQuery = query(bookingsRef, where('phoneNumber', '==', normalizedPhone), where('mode', '==', 'free_trial'));
+        const phoneQuery = query(bookingsRef, where('phoneNumber', '==', normalizedPhone));
         const phoneQuerySnapshot = await getDocs(phoneQuery);
-        
-        // If phone number has been used for any free trial, they're not eligible
-        if (!phoneQuerySnapshot.empty) {
+        const hasPhoneTrial = phoneQuerySnapshot.docs.some((d) => {
+          const data = d.data();
+          return data.isFreeTrial === true || data.mode === 'free_trial' || data.paymentMethod === 'free_trial';
+        });
+        if (hasPhoneTrial) {
           setIsEligibleForFreeTrial(false);
           return false;
         }
@@ -526,16 +513,7 @@ const Plans = () => {
         return;
       }
 
-      // Check eligibility first
-      // Re-validate eligibility directly against Firestore to avoid race clicks
-      const stillEligible = await checkFreeTrialEligibility(user.uid, user.phoneNumber || '');
-      if (!stillEligible) {
-        showNotification("You've already claimed your free trial. Upgrade to a paid plan for continued access.", 'info');
-        setIsProcessingFreeTrial(false);
-        return;
-      }
-
-      // Get the selected event from localStorage if it exists
+      // Check eligibility directly on the server and create canonical booking
       const selectedEventStr = localStorage.getItem('selectedEvent');
       let eventInfo = null;
       if (selectedEventStr) {
@@ -546,75 +524,42 @@ const Plans = () => {
         }
       }
 
-      // Prepare booking data for free trial
-      // Normalize phone number to E.164 format for consistency
-      let normalizedPhone = user.phoneNumber || '';
-      if (normalizedPhone && !normalizedPhone.startsWith('+91') && normalizedPhone.length === 10 && /^\d+$/.test(normalizedPhone)) {
-        normalizedPhone = '+91' + normalizedPhone;
+      const headers = await getAuthHeaders();
+      const response = await fetch(getApiUrl('/api/bookings/free-trial'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          eventId: eventInfo ? String(eventInfo.id) : 'plan_free_trial',
+          eventName: eventInfo ? (eventInfo.name || eventInfo.title) : 'Free Trial',
+        }),
+      });
+
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success || !result.booking) {
+        if (response.status === 409) {
+          setIsEligibleForFreeTrial(false);
+          showNotification("You've already claimed your free trial. Upgrade to a paid plan for continued access.", 'info');
+          setIsProcessingFreeTrial(false);
+          return;
+        }
+        throw new Error(result.message || result.error || 'Failed to book free trial.');
       }
-      
-      const bookingData = {
-        eventName: eventInfo ? eventInfo.name || eventInfo.title : "Free Trial",
-        eventId: eventInfo ? String(eventInfo.id) : "free_trial",
-        eventDate: eventInfo ? new Date(eventInfo.date) : new Date(),
-        eventTime: eventInfo ? eventInfo.time : '',
-        eventLocation: eventInfo ? eventInfo.location : '',
-        status: 'confirmed',
-        amount: 0, // Free trial
-        paymentId: 'free_trial_' + Date.now(),
-        mode: 'free_trial',
-        userId: user.uid,
-        userEmail: user.email,
-        userName: user.name,
-        phoneNumber: normalizedPhone,
-        bookingDate: new Date()
-      };
 
-      // Create the booking in Firestore
-      const result = await firebaseService.createBooking(user.uid, bookingData);
-      console.log('Free trial booking created successfully with ID:', result.bookingId);
-
-      // Add the booking ID to the booking data for storage
-      const bookingDataWithId = {
-        ...bookingData,
-        id: result.bookingId
-      };
-
-      // Clear the selected event from localStorage
+      const bookingDataWithId = result.booking;
       localStorage.removeItem('selectedEvent');
-
-      // Set flags in localStorage to indicate that bookings should be refreshed
       localStorage.setItem('refreshBookings', 'true');
       localStorage.setItem('newBooking', JSON.stringify(bookingDataWithId));
       localStorage.setItem('eventsUpdated', 'true');
-
-      // Store booking data for ticket display
       localStorage.setItem('latestBooking', JSON.stringify(bookingDataWithId));
 
-      // Store in a global key that both pages will check
-      localStorage.setItem('latestEventBooking', JSON.stringify({
-        eventId: bookingData.eventId,
-        bookingId: result.bookingId,
-        timestamp: Date.now()
-      }));
-
-      // Update eventBookings in localStorage to include the new booking
-      const localBookings = JSON.parse(localStorage.getItem('eventBookings') || '[]');
-      const updatedBookings = [...localBookings, bookingDataWithId];
-      localStorage.setItem('eventBookings', JSON.stringify(updatedBookings));
-
-      // Set the purchased plan
-      setPurchasedPlan("Free Trial");
-
-      // Close the plan notification
+      setIsEligibleForFreeTrial(false);
+      setPurchasedPlan('Free Trial');
       setShowPlanNotification(false);
       setSelectedPlan(null);
-
-      // Show success notification
       showNotification('Free trial booked successfully! Enjoy your session.', 'success');
 
-      // Redirect to dashboard where user can see their ticket
-      setTimeout(() => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+      redirectTimerRef.current = setTimeout(() => {
         window.location.href = '/dashboard';
       }, 1500);
     } catch (error) {
@@ -626,9 +571,7 @@ const Plans = () => {
   };
 
   const handlePayNow = (plan) => {
-    // Check if we're on the landing page or user page/dashboard
-    // More reliable detection using the specific class
-    const isOnDashboard = document.querySelector('.plans-page') !== null;
+    const isOnDashboard = isEmbedded;
     
     // If user is eligible for free trial and trying to pay for a paid plan, show notification
     if (isEligibleForFreeTrial && !plan.freeTrial) {
@@ -667,9 +610,7 @@ const Plans = () => {
       // Close the free trial notification
       setShowFreeTrialNotification(false);
       
-      // If we're on the dashboard, directly create the free trial booking
-      const isOnDashboard = document.querySelector('.plans-page') !== null;
-      if (isOnDashboard) {
+      if (isEmbedded) {
         setSelectedPlan(freeTrialPlan);
         handleFreeTrialBooking();
       } else {
@@ -687,99 +628,35 @@ const Plans = () => {
 
   // (removed) unused handlers: handleGetFreeTrialFromNotification, showNotificationWithFreeTrialOption
 
-  // Handle successful payment
+  // Verified booking is written server-side by /api/verify-payment (idempotent with webhook)
   const handlePaymentSuccess = async (response) => {
-    console.log('Payment successful:', response);
-    // Close the modal
     setShowPaymentModal(false);
-    
-    // Create booking for the user
-    try {
-      const user = getCurrentUser();
-      if (user && selectedPlan) {
-        // Get the selected event from localStorage if it exists
-        const selectedEventStr = localStorage.getItem('selectedEvent');
-        let eventInfo = null;
-        if (selectedEventStr) {
-          try {
-            eventInfo = JSON.parse(selectedEventStr);
-          } catch (e) {
-            console.error('Error parsing selected event:', e);
-          }
-        }
-        
-        // Prepare booking data - USE ACTUAL EVENT ID IF AVAILABLE
-        const bookingData = {
-          eventName: eventInfo ? eventInfo.name || eventInfo.title : selectedPlan.name,
-          eventId: eventInfo ? String(eventInfo.id) : `plan_${selectedPlan.name.toLowerCase().replace(/\s+/g, '_')}`,
-          eventDate: eventInfo ? new Date(eventInfo.date) : new Date(),
-          eventTime: eventInfo ? eventInfo.time : '',
-          eventLocation: eventInfo ? eventInfo.location : '',
-          status: 'confirmed',
-          amount: selectedPlan.price,
-          paymentId: response.razorpay_payment_id || response.razorpay_order_id,
-          mode: 'razorpay',
-          userId: user.uid,
-          userEmail: user.email,
-          userName: user.name,
-          phoneNumber: user.phoneNumber,
-          bookingDate: new Date()
-        };
-        
-        // Create the booking in Firestore
-        const result = await firebaseService.createBooking(user.uid, bookingData);
-        console.log('Booking created successfully with ID:', result.bookingId);
-        
-        // Add the booking ID to the booking data for storage
-        const bookingDataWithId = {
-          ...bookingData,
-          id: result.bookingId
-        };
-        
-        // Clear the selected event from localStorage
-        localStorage.removeItem('selectedEvent');
-        
-        // Set flags in localStorage to indicate that bookings should be refreshed
-        localStorage.setItem('refreshBookings', 'true');
-        localStorage.setItem('newBooking', JSON.stringify(bookingDataWithId));
-        localStorage.setItem('eventsUpdated', 'true');
-        
-        // Store booking data for ticket display
-        localStorage.setItem('latestBooking', JSON.stringify(bookingDataWithId));
-        
-        // Store in a global key that both pages will check
-        localStorage.setItem('latestEventBooking', JSON.stringify({
-          eventId: bookingData.eventId,
-          bookingId: result.bookingId,
-          timestamp: Date.now()
-        }));
-        
-        // Update eventBookings in localStorage to include the new booking
-        const localBookings = JSON.parse(localStorage.getItem('eventBookings') || '[]');
-        const updatedBookings = [...localBookings, bookingDataWithId];
-        localStorage.setItem('eventBookings', JSON.stringify(updatedBookings));
-        
-        // Force immediate refresh by directly updating localStorage values
-        localStorage.setItem('forceRefresh', 'true');
-      }
-    } catch (error) {
-      console.error('Error creating booking:', error);
-      // Even if booking creation fails, we still want to show success message
+
+    const bookingDataWithId = response && response.booking;
+    if (!bookingDataWithId) {
+      const paymentRef = (response && (response.razorpay_payment_id || response.razorpay_order_id)) || 'N/A';
+      showNotification(
+        `Payment received (ID: ${paymentRef}), but booking confirmation is pending. Please check your dashboard shortly or contact support.`,
+        'error'
+      );
+      return;
     }
-    
-    // Set the purchased plan
-    setPurchasedPlan(selectedPlan?.name || 'Unknown Plan');
-    
-    // Close the payment modal and show success notification
+
+    localStorage.removeItem('selectedEvent');
+    localStorage.setItem('refreshBookings', 'true');
+    localStorage.setItem('newBooking', JSON.stringify(bookingDataWithId));
+    localStorage.setItem('eventsUpdated', 'true');
+    localStorage.setItem('latestBooking', JSON.stringify(bookingDataWithId));
+    localStorage.setItem('forceRefresh', 'true');
+
+    setPurchasedPlan(selectedPlan?.name || bookingDataWithId.eventName || 'Plan');
     closeModal();
     showNotification('Payment successful! Thank you for your purchase.', 'success');
-    
-    // Redirect to dashboard where user can see their ticket
-    setTimeout(() => {
-      // Use window.location instead of navigate to ensure full page refresh
+
+    if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    redirectTimerRef.current = setTimeout(() => {
       window.location.href = '/dashboard';
     }, 1500);
-
   };
 
   // Handle failed payment
@@ -794,16 +671,7 @@ const Plans = () => {
     setSelectedPlan(null);
   };
 
-  // Filter plans to hide free trial for ineligible users on dashboard
-  const filteredPlansData = plansData.filter(plan => {
-    // Always show all plans on landing page
-    const isOnDashboard = document.querySelector('.plans-page') !== null;
-    if (!isOnDashboard) return true;
-    
-    // On dashboard, we show all plans but disable the free trial if user is not eligible
-    // This is to keep the card visible but unusable as per user preference
-    return true;
-  });
+  const filteredPlansData = plansData;
 
   return (
     <Element name="plans" className="plans-container">
@@ -962,46 +830,29 @@ const Plans = () => {
               
               {/* Razorpay Payment Integration */}
               <div className="payment-methods-section">
-                <h5>PAYMENT METHOD</h5>
+                <h5>COMPLETE PAYMENT</h5>
                 <div className="payment-grid">
-                  {/* Credit/Debit Card Payment Method */}
                   <div className="payment-method-card credit-card-method">
                     <div className="method-header">
                       <div className="method-icon">
                         <FaCreditCard />
                       </div>
                       <div className="method-details">
-                        <span className="method-name">Credit/Debit Card</span>
-                        <span className="method-description">Pay securely with your card</span>
+                        <span className="method-name">Card, UPI, Netbanking &amp; Wallets</span>
+                        <span className="method-description">Pay securely via Razorpay Checkout</span>
                       </div>
                     </div>
                     <div className="method-footer">
                       <PaymentButton
-                        amount={parseInt(selectedPlan?.price)}
+                        amount={parseInt(selectedPlan?.price, 10)}
                         eventName={selectedPlan?.name}
-                        eventId={`plan_${selectedPlan?.name.toLowerCase().replace(/\s+/g, '_')}`}
-                        onPaymentSuccess={handlePaymentSuccess}
-                        onPaymentFailure={handlePaymentFailure}
-                      />
-                    </div>
-                  </div>
-                  
-                  {/* UPI Payment Method */}
-                  <div className="payment-method-card upi-method">
-                    <div className="method-header">
-                      <div className="method-icon">
-                        <FaQrcode />
-                      </div>
-                      <div className="method-details">
-                        <span className="method-name">UPI Payment</span>
-                        <span className="method-description">Pay instantly using any UPI app</span>
-                      </div>
-                    </div>
-                    <div className="method-footer">
-                      <PaymentButton
-                        amount={parseInt(selectedPlan?.price)}
-                        eventName={selectedPlan?.name}
-                        eventId={`plan_${selectedPlan?.name.toLowerCase().replace(/\s+/g, '_')}_upi`}
+                        eventId={(() => {
+                          try {
+                            const sel = JSON.parse(localStorage.getItem('selectedEvent') || 'null');
+                            if (sel && sel.id) return String(sel.id);
+                          } catch {}
+                          return `plan_${(selectedPlan?.name || '').toLowerCase().replace(/\s+/g, '_')}`;
+                        })()}
                         onPaymentSuccess={handlePaymentSuccess}
                         onPaymentFailure={handlePaymentFailure}
                       />

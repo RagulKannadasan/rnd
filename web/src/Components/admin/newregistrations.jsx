@@ -142,7 +142,9 @@ const NewRegistrations = () => {
           });
           console.log('Processed bookings data:', bookingsData);
           setUserBookings(bookingsData);
-          return; // Exit if we found bookings
+          setUserDetails(userData);
+          setUserStats(statsData);
+          return;
         }
         
         // If no bookings found in bookings collection, try contacts collection
@@ -190,7 +192,9 @@ const NewRegistrations = () => {
           });
           console.log('Processed contacts data:', contactsData);
           setUserBookings(contactsData);
-          return; // Exit if we found contacts
+          setUserDetails(userData);
+          setUserStats(statsData);
+          return;
         }
         
         // If still no bookings found, try to match by phone number
@@ -241,6 +245,8 @@ const NewRegistrations = () => {
             });
             console.log('Processed phone bookings data:', phoneBookingsData);
             setUserBookings(phoneBookingsData);
+            setUserDetails(userData);
+            setUserStats(statsData);
             return;
           }
           
@@ -288,6 +294,8 @@ const NewRegistrations = () => {
             });
             console.log('Processed phone contacts data:', phoneContactsData);
             setUserBookings(phoneContactsData);
+            setUserDetails(userData);
+            setUserStats(statsData);
             return;
           }
         }

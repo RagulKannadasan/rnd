@@ -62,9 +62,8 @@ const DashboardNav = () => {
   };
 
   const handleGoToLandingPageClick = () => {
-    // Show confirmation notification instead of navigating directly
-    setNotificationMessage('Are you sure you want to go to the landing page?');
-    setPendingAction('landing');
+    setNotificationMessage('Logging out will take you to the landing page. Continue?');
+    setPendingAction('logout');
     setShowNotification(true);
     setIsProfileMenuOpen(false);
   };
@@ -124,7 +123,7 @@ const DashboardNav = () => {
     <>
     <nav className="dashboard-nav">
       <div className="nav-content">
-        <div className="nav-logo">
+        <div className="nav-logo" onClick={() => navigate('/dashboard')} role="button" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && navigate('/dashboard')} style={{ cursor: 'pointer' }}>
           <img src="/redlogo.png" alt="Run & Develop" />
         </div>
         
@@ -155,7 +154,7 @@ const DashboardNav = () => {
               </button>
               <button className="dropdown-item" onClick={handleGoToLandingPageClick}>
                 <FaHome />
-                <span>Go to Landing Page</span>
+                <span>Logout &amp; Go Home</span>
               </button>
               <button className="dropdown-item logout-item" onClick={handleLogout}>
                 <FaSignOutAlt />
@@ -221,17 +220,6 @@ const DashboardNav = () => {
               <div className="notification-buttons">
                 {pendingAction === 'logout' ? (
                   <button className="confirm-btn" onClick={handleNotificationConfirm}>
-                    Yes, Logout
-                  </button>
-                ) : pendingAction === 'landing' ? (
-                  <button className="confirm-btn" onClick={() => {
-                    // For landing page, we want to logout
-                    setPendingAction('logout');
-                    // We need to trigger the logout action directly
-                    performLogout();
-                    // Close the notification
-                    setShowNotification(false);
-                  }}>
                     Yes, Logout
                   </button>
                 ) : (

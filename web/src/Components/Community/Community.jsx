@@ -1,15 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { FaHeart, FaComment, FaPlus, FaImage, FaRunning, FaPaperPlane, FaTrash, FaSpinner } from 'react-icons/fa';
 import { auth, db, storage } from '../../firebase';
 import { onAuthStateChanged } from 'firebase/auth';
-import { collection, query, orderBy, limit, onSnapshot, addDoc, updateDoc, doc, increment, serverTimestamp, where, getDocs, arrayUnion, arrayRemove, deleteDoc } from 'firebase/firestore';
+import { collection, query, orderBy, limit, onSnapshot, addDoc, updateDoc, doc, increment, serverTimestamp, where, arrayUnion, arrayRemove, deleteDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 
 import ConfirmDialog from './ConfirmDialog';
 import Notification from '../Notification/Notification';
 import { parseMentions, processMentionsForStorage, sendMentionNotifications } from './mentionUtils';
-import firebaseService from '../../services/firebaseService';
+import { getApiUrl } from '../../services/apiConfig';
+import { getAuthHeaders } from '../../utils/authFetch';
 import { formatDate } from '../../utils/dateUtils';
 import { useLocation, useNavigate } from 'react-router-dom';
 import './Community.css';
@@ -33,46 +34,38 @@ const Community = () => {
   const [showMentionSuggestions, setShowMentionSuggestions] = useState(false);
   const [mentionTriggerIndex, setMentionTriggerIndex] = useState(-1);
   const [activeMentionIndex, setActiveMentionIndex] = useState(0);
+  const [activeMentionTarget, setActiveMentionTarget] = useState(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const notificationTimeoutRef = useRef(null);
+  const commentUnsubsRef = useRef({});
+
+  useEffect(() => {
+    if (!newPostImage) {
+      setImagePreviewUrl(null);
+      return undefined;
+    }
+    const url = URL.createObjectURL(newPostImage);
+    setImagePreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [newPostImage]);
+
+  useEffect(() => {
+    const commentUnsubs = commentUnsubsRef.current;
+    return () => {
+      if (notificationTimeoutRef.current) clearTimeout(notificationTimeoutRef.current);
+      Object.values(commentUnsubs).forEach((unsub) => {
+        if (typeof unsub === 'function') unsub();
+      });
+    };
+  }, []);
 
   // ── Helpers ──────────────────────────────────────────────────────────────
 
-  const calculateUserStats = async (userId) => {
-    try {
-      const bookingsRef = collection(db, 'bookings');
-      const q = query(bookingsRef, where('userId', '==', userId));
-      const querySnapshot = await getDocs(q);
-
-      let totalRuns = 0;
-      querySnapshot.forEach((doc) => {
-        const booking = doc.data();
-        if (booking.status === undefined || booking.status === 'completed' || booking.status === 'confirmed') {
-          totalRuns++;
-        }
-      });
-      if (totalRuns === 0 && querySnapshot.size > 0) totalRuns = querySnapshot.size;
-
-      let totalDistance = totalRuns * 2;
-
-      try {
-        const statsResponse = await firebaseService.getUserStatistics(userId);
-        if (statsResponse && statsResponse.totalRuns) {
-          totalRuns = statsResponse.totalRuns;
-          totalDistance = totalRuns * 2;
-        }
-      } catch (_) { }
-
-      return { totalRuns, totalDistance };
-    } catch (error) {
-      console.error('Error calculating user stats:', error);
-      return { totalRuns: 0, totalDistance: 0 };
-    }
-  };
-
   const showNotification = (message, type = 'info', duration = 5000) => {
     setNotification({ message, type });
-    if (window.notificationTimeout) clearTimeout(window.notificationTimeout);
-    window.notificationTimeout = setTimeout(() => setNotification(null), duration);
+    if (notificationTimeoutRef.current) clearTimeout(notificationTimeoutRef.current);
+    notificationTimeoutRef.current = setTimeout(() => setNotification(null), duration);
   };
 
   const closeNotification = () => setNotification(null);
@@ -117,37 +110,30 @@ const Community = () => {
       setPosts(postsData);
     }, (err) => console.error('Error fetching posts:', err));
 
-    const buildRanking = async (usersData) => {
-      const withStats = await Promise.all(
-        usersData.map(async (user) => {
-          const stats = await calculateUserStats(user.id);
-          return { ...user, ...stats };
-        })
-      );
-      withStats.sort((a, b) =>
-        b.totalDistance !== a.totalDistance
-          ? b.totalDistance - a.totalDistance
-          : b.totalRuns - a.totalRuns
-      );
-      setRankedUsers(withStats);
+    const loadLeaderboard = async () => {
+      try {
+        if (!auth.currentUser) return;
+        const headers = await getAuthHeaders();
+        const res = await fetch(getApiUrl('/api/leaderboard'), { headers });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.leaderboard)) {
+          setRankedUsers(data.leaderboard);
+        }
+      } catch (err) {
+        console.error('Error fetching leaderboard:', err);
+      }
     };
 
-    const unsubscribeUsers = onSnapshot(query(collection(db, 'users')), (snapshot) => {
-      const usersData = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-      buildRanking(usersData);
-    }, (err) => console.error('Error fetching users:', err));
-
-    const unsubscribeBookings = onSnapshot(query(collection(db, 'bookings')), async () => {
-      const usersSnapshot = await getDocs(query(collection(db, 'users')));
-      const usersData = usersSnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-      buildRanking(usersData);
-    }, (err) => console.error('Error fetching bookings:', err));
+    const unsubscribeAuthAndBoard = onAuthStateChanged(auth, (user) => {
+      if (user) loadLeaderboard();
+      else setRankedUsers([]);
+    });
 
     return () => {
       unsubscribeAuth();
+      unsubscribeAuthAndBoard();
       unsubscribePosts();
-      unsubscribeUsers();
-      unsubscribeBookings();
     };
   }, []);
 
@@ -179,29 +165,39 @@ const Community = () => {
   }, [location, navigate]);
 
   useEffect(() => {
-    const unsubs = [];
+    const activeUnsubs = commentUnsubsRef.current;
+
     Object.entries(expandedComments).forEach(([postId, open]) => {
-      if (!open) return;
-      const q = query(
-        collection(db, 'communityPosts', postId, 'comments'),
-        orderBy('createdAt', 'asc'),
-        limit(50)
-      );
-      const unsub = onSnapshot(q, (snapshot) => {
-        setPostComments((prev) => ({
-          ...prev,
-          [postId]: snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })),
-        }));
-      }, (err) => console.error(`Error fetching comments for ${postId}:`, err));
-      unsubs.push(unsub);
+      if (open && !activeUnsubs[postId]) {
+        const q = query(
+          collection(db, 'communityPosts', postId, 'comments'),
+          orderBy('createdAt', 'asc'),
+          limit(50)
+        );
+        activeUnsubs[postId] = onSnapshot(q, (snapshot) => {
+          setPostComments((prev) => ({
+            ...prev,
+            [postId]: snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })),
+          }));
+        }, (err) => console.error(`Error fetching comments for ${postId}:`, err));
+      } else if (!open && activeUnsubs[postId]) {
+        activeUnsubs[postId]();
+        delete activeUnsubs[postId];
+      }
     });
-    return () => unsubs.forEach((u) => u());
+
+    Object.keys(activeUnsubs).forEach((postId) => {
+      if (!expandedComments[postId]) {
+        activeUnsubs[postId]();
+        delete activeUnsubs[postId];
+      }
+    });
   }, [expandedComments]);
 
   // ── Handlers ─────────────────────────────────────────────────────────────
 
   const handleLike = async (postId, isLiked) => {
-    if (!currentUser) { alert('Please sign in to like posts'); return; }
+    if (!currentUser) { showNotification('Please sign in to like posts', 'info'); return; }
     try {
       const postRef = doc(db, 'communityPosts', postId);
       await updateDoc(postRef, isLiked
@@ -330,11 +326,13 @@ const Community = () => {
         u.displayName?.toLowerCase().startsWith(result.query.toLowerCase())
       ).slice(0, 5);
       setMentionSuggestions(filtered);
+      setActiveMentionTarget('post');
       setShowMentionSuggestions(true);
       setMentionTriggerIndex(result.idx);
       setActiveMentionIndex(0);
     } else {
       setShowMentionSuggestions(false);
+      setActiveMentionTarget(null);
     }
   };
 
@@ -346,11 +344,13 @@ const Community = () => {
         u.displayName?.toLowerCase().startsWith(result.query.toLowerCase())
       ).slice(0, 5);
       setMentionSuggestions(filtered);
+      setActiveMentionTarget(postId);
       setShowMentionSuggestions(true);
       setMentionTriggerIndex(result.idx);
       setActiveMentionIndex(0);
     } else {
       setShowMentionSuggestions(false);
+      setActiveMentionTarget(null);
     }
   };
 
@@ -443,7 +443,7 @@ const Community = () => {
                       rows="4"
                     />
 
-                    {showMentionSuggestions && mentionSuggestions.length > 0 && (
+                    {showMentionSuggestions && activeMentionTarget === 'post' && mentionSuggestions.length > 0 && (
                       <div className="mention-suggestions">
                         {mentionSuggestions.map((user, idx) => (
                           <div
@@ -458,9 +458,9 @@ const Community = () => {
                       </div>
                     )}
 
-                    {newPostImage && (
+                    {newPostImage && imagePreviewUrl && (
                       <div className="image-preview">
-                        <img src={URL.createObjectURL(newPostImage)} alt="Preview" className="preview-image" />
+                        <img src={imagePreviewUrl} alt="Preview" className="preview-image" />
                         <button type="button" className="remove-image-btn" onClick={() => setNewPostImage(null)}>
                           Remove
                         </button>
@@ -581,7 +581,7 @@ const Community = () => {
                             </button>
                           </div>
 
-                          {showMentionSuggestions && mentionSuggestions.length > 0 && (
+                          {showMentionSuggestions && activeMentionTarget === post.id && mentionSuggestions.length > 0 && (
                             <div className="mention-suggestions">
                               {mentionSuggestions.map((user, idx) => (
                                 <div

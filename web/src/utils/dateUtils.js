@@ -1,86 +1,64 @@
 /**
- * Format a date to dd/mm/yy format
- * @param {Date|Object} date - The date to format (can be Date object, Firebase timestamp, or date string)
- * @returns {string} Formatted date string in dd/mm/yy format
+ * Safely convert Date, Firestore Timestamp, {seconds}, numeric epoch,
+ * or YYYY-MM-DD / ISO strings into a local Date instance.
  */
-export const formatDate = (date) => {
-  try {
-    let dateObj = date;
-    
-    // Handle Firebase timestamp objects
-    if (date && typeof date === 'object' && date.seconds) {
-      dateObj = new Date(date.seconds * 1000);
-    }
-    // Handle date strings
-    else if (typeof date === 'string') {
-      dateObj = new Date(date);
-    }
-    // Handle Firestore Timestamp objects (if toDate method exists)
-    else if (date && typeof date === 'object' && date.toDate && typeof date.toDate === 'function') {
-      dateObj = date.toDate();
-    }
-    // Handle Date objects
-    else if (date instanceof Date) {
-      dateObj = date;
-    }
-    
-    // Validate that we have a valid Date object
-    if (!dateObj || !(dateObj instanceof Date) || isNaN(dateObj.getTime())) {
-      return 'Date not available';
-    }
-    
-    const day = String(dateObj.getDate()).padStart(2, '0');
-    const month = String(dateObj.getMonth() + 1).padStart(2, '0');
-    const year = String(dateObj.getFullYear()).slice(-2);
-    
-    return `${day}/${month}/${year}`;
-  } catch (error) {
-    console.error('Error formatting date:', error);
-    return 'Date not available';
+export const toDate = (date) => {
+  if (date === null || date === undefined || date === '') return null;
+  if (date instanceof Date) {
+    return Number.isNaN(date.getTime()) ? null : date;
   }
+  if (typeof date === 'object' && typeof date.toDate === 'function') {
+    const d = date.toDate();
+    return d instanceof Date && !Number.isNaN(d.getTime()) ? d : null;
+  }
+  if (typeof date === 'object' && date.seconds !== undefined && date.seconds !== null) {
+    const d = new Date(Number(date.seconds) * 1000);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof date === 'string') {
+    const ymd = date.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (ymd) {
+      const d = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    const d = new Date(date);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof date === 'number') {
+    const d = new Date(date);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  return null;
 };
 
 /**
- * Format a date to dd/mm/yyyy format
- * @param {Date|Object} date - The date to format (can be Date object, Firebase timestamp, or date string)
- * @returns {string} Formatted date string in dd/mm/yyyy format
+ * Format a Date object as local YYYY-MM-DD (avoids UTC offset shifts).
  */
-export const formatDateFull = (date) => {
-  try {
-    let dateObj = date;
-    
-    // Handle Firebase timestamp objects
-    if (date && typeof date === 'object' && date.seconds) {
-      dateObj = new Date(date.seconds * 1000);
-    }
-    // Handle date strings
-    else if (typeof date === 'string') {
-      dateObj = new Date(date);
-    }
-    // Handle Firestore Timestamp objects (if toDate method exists)
-    else if (date && typeof date === 'object' && date.toDate && typeof date.toDate === 'function') {
-      dateObj = date.toDate();
-    }
-    // Handle Date objects
-    else if (date instanceof Date) {
-      dateObj = date;
-    }
-    
-    // Validate that we have a valid Date object
-    if (!dateObj || !(dateObj instanceof Date) || isNaN(dateObj.getTime())) {
-      return 'Date not available';
-    }
-    
-    const day = String(dateObj.getDate()).padStart(2, '0');
-    const month = String(dateObj.getMonth() + 1).padStart(2, '0');
-    const year = dateObj.getFullYear();
-    
-    return `${day}/${month}/${year}`;
-  } catch (error) {
-    console.error('Error formatting date:', error);
-    return 'Date not available';
-  }
+export const toLocalDateKey = (date = new Date()) => {
+  const d = toDate(date) || new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 };
 
-const dateUtils = { formatDate, formatDateFull };
+export const formatDate = (date) => {
+  const dateObj = toDate(date);
+  if (!dateObj) return 'Date not available';
+  const day = String(dateObj.getDate()).padStart(2, '0');
+  const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const year = String(dateObj.getFullYear()).slice(-2);
+  return `${day}/${month}/${year}`;
+};
+
+export const formatDateFull = (date) => {
+  const dateObj = toDate(date);
+  if (!dateObj) return 'Date not available';
+  const day = String(dateObj.getDate()).padStart(2, '0');
+  const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const year = dateObj.getFullYear();
+  return `${day}/${month}/${year}`;
+};
+
+const dateUtils = { toDate, toLocalDateKey, formatDate, formatDateFull };
 export default dateUtils;

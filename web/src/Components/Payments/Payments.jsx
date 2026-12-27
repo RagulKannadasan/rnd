@@ -1,13 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { onAuthStateChanged } from 'firebase/auth';
-import { collection, query, where, getDocs, addDoc, doc, getDoc } from 'firebase/firestore';
+import { collection, query, where, getDocs, doc, getDoc } from 'firebase/firestore';
 import { QRCodeCanvas } from 'qrcode.react';
-// Import jsPDF only when needed to avoid issues in test environment
 import { auth, db } from '../../firebase';
+import { getApiUrl } from '../../services/apiConfig';
+import { getAuthHeaders, getNormalizedPhone } from '../../utils/authFetch';
 import Notification from '../Notification/Notification';
-import { formatDate } from '../../utils/dateUtils';
-import PaymentButton from './PaymentButton'; // Import PaymentButton component
+import { formatDate, toDate } from '../../utils/dateUtils';
+import PaymentButton from './PaymentButton';
 import './Payments.css';
 
 const Payments = () => {
@@ -21,8 +22,14 @@ const Payments = () => {
   const [paymentSuccess, setPaymentSuccess] = useState(false);
   const [bookingData, setBookingData] = useState(null);
   const [notification, setNotification] = useState(null);
-  // Add state to detect mobile devices
   const [isMobile, setIsMobile] = useState(false);
+  const redirectTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
 
   // Detect mobile devices
   useEffect(() => {
@@ -50,21 +57,16 @@ const Payments = () => {
           
           setUser({
             uid: currentUser.uid,
-            name: currentUser.displayName || userData.displayName || 'User',
+            name: currentUser.displayName || userData.displayName || userData.fullName || 'User',
             email: currentUser.email || userData.email || 'No email provided',
-            phoneNumber: currentUser.phoneNumber || userData.phoneNumber || '',
+            phoneNumber: getNormalizedPhone(currentUser, userData),
             photoURL: currentUser.photoURL || null,
           });
           
-          // Get event data from location state
+          // Get event data from location state (never trust client-supplied isFreeTrial flag)
           if (location.state && location.state.event) {
             setEvent(location.state.event);
-            // Check free trial eligibility from navigation state
-            if (location.state.isFreeTrial) {
-              setIsEligibleForFreeTrial(true);
-            } else {
-              await checkFreeTrialEligibility(currentUser.uid, currentUser.phoneNumber || userData.phoneNumber || '');
-            }
+            await checkFreeTrialEligibility(currentUser.uid, getNormalizedPhone(currentUser, userData));
           } else {
             // If no event data, redirect to events page
             navigate('/events');
@@ -80,7 +82,7 @@ const Payments = () => {
           });
         }
       } else {
-        navigate('/SignIn');
+        navigate('/signin');
       }
       setLoading(false);
     });
@@ -158,182 +160,58 @@ const Payments = () => {
 
   const handlePayment = async (e) => {
     e.preventDefault();
-    
     if (!user || !event) return;
-    
-    setProcessing(true);
-    
-    try {
-      // Create booking
-      const bookingsRef = collection(db, 'bookings');
-      // Ensure consistent event ID handling
-      const eventId = String(event.id);
-      console.log('Creating booking for event ID:', eventId);
-      
-      // Normalize phone number to E.164 format for consistency
-      let normalizedPhone = user.phoneNumber || '';
-      if (normalizedPhone && !normalizedPhone.startsWith('+91') && normalizedPhone.length === 10 && /^\d+$/.test(normalizedPhone)) {
-        normalizedPhone = '+91' + normalizedPhone;
-      }
-      
-      const bookingData = {
-        userId: user.uid,
-        eventId: eventId, // Ensure eventId is stored as string
-        eventName: event.title,
-        eventDate: new Date(event.date), // Ensure this is a Date object
-        eventTime: event.time,
-        eventLocation: event.location,
-        userName: user.name || user.displayName,
-        userEmail: user.email,
-        phoneNumber: normalizedPhone,
-        bookingDate: new Date(), // This will be a Date object
-        status: 'confirmed',
-        isFreeTrial: isEligibleForFreeTrial,
-        amount: isEligibleForFreeTrial ? 0 : 100, // Assuming ₹100 for paid events
-        paymentMethod: isEligibleForFreeTrial ? 'free_trial' : 'razorpay'
-      };
 
-      console.log('Creating booking with data:', bookingData); // Debug log
-      const docRef = await addDoc(bookingsRef, bookingData);
-      
-      console.log('Booking created with ID:', docRef.id); // Debug log
-      
-      // Verify the booking was created
-      const bookingDoc = await getDoc(docRef);
-      if (bookingDoc.exists()) {
-        console.log('Booking verified in database:', bookingDoc.data());
-        // Set the booking data for display
-        const bookingDataWithId = {
-          id: docRef.id,
-          ...bookingDoc.data()
-        };
-        setBookingData(bookingDataWithId);
-        
-        // Store booking data in localStorage for immediate access
-        const allBookings = JSON.parse(localStorage.getItem('eventBookings') || '[]');
-        allBookings.push(bookingDataWithId);
-        localStorage.setItem('eventBookings', JSON.stringify(allBookings));
-        
-        // Store in a special key to trigger notification
-        localStorage.setItem('newBooking', JSON.stringify(bookingDataWithId));
-        // Set flag to notify EventsPage and UserEventsPage to refresh
-        localStorage.setItem('eventsUpdated', 'true');
-        // Also set refreshBookings flag for immediate update
-        localStorage.setItem('refreshBookings', 'true');
-        
-        // NEW: Store in a global key that both pages will check
-        localStorage.setItem('latestEventBooking', JSON.stringify({
-          eventId: eventId,
-          bookingId: docRef.id,
-          timestamp: Date.now()
-        }));
-        
-        // NEW: Force immediate refresh by directly updating localStorage values
-        // that the pages check every 500ms
-        localStorage.setItem('forceRefresh', 'true');
-      } else {
-        console.log('Booking not found in database after creation');
+    setProcessing(true);
+    try {
+      const headers = await getAuthHeaders();
+      const response = await fetch(getApiUrl('/api/bookings/free-trial'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          eventId: String(event.id),
+          eventName: event.title || event.name || 'Free Trial',
+        }),
+      });
+
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success || !result.booking) {
+        throw new Error(result.message || result.error || 'Failed to claim free trial.');
       }
-      
+
+      const bookingDataWithId = result.booking;
+      setBookingData(bookingDataWithId);
+      localStorage.setItem('eventsUpdated', 'true');
+      localStorage.setItem('refreshBookings', 'true');
+      localStorage.setItem('latestBooking', JSON.stringify(bookingDataWithId));
       setPaymentSuccess(true);
-      
-      // Don't redirect automatically, let user choose what to do
     } catch (error) {
-      console.error('Error processing payment:', error);
-      showNotification('Failed to process payment. Please try again.', 'error');
+      console.error('Error claiming free trial:', error);
+      showNotification(error.message || 'Failed to claim free trial. Please try again.', 'error');
     } finally {
       setProcessing(false);
     }
   };
 
-  // New function to handle successful Razorpay payment
+  // Verified booking is created server-side inside /api/verify-payment (idempotent with webhook)
   const handlePaymentSuccess = async (response) => {
-    console.log('Payment successful:', response);
-    
     if (!user || !event) return;
-    
-    try {
-      // Create booking after successful payment
-      const bookingsRef = collection(db, 'bookings');
-      // Ensure consistent event ID handling
-      const eventId = String(event.id);
-      console.log('Creating booking for event ID:', eventId);
-      
-      // Normalize phone number to E.164 format for consistency
-      let normalizedPhone = user.phoneNumber || '';
-      if (normalizedPhone && !normalizedPhone.startsWith('+91') && normalizedPhone.length === 10 && /^\d+$/.test(normalizedPhone)) {
-        normalizedPhone = '+91' + normalizedPhone;
-      }
-      
-      const bookingData = {
-        userId: user.uid,
-        eventId: eventId,
-        eventName: event.title,
-        eventDate: new Date(event.date),
-        eventTime: event.time,
-        eventLocation: event.location,
-        userName: user.name || user.displayName,
-        userEmail: user.email,
-        phoneNumber: normalizedPhone,
-        bookingDate: new Date(),
-        status: 'confirmed',
-        isFreeTrial: false, // This is a paid booking
-        amount: 100,
-        paymentMethod: 'razorpay',
-        razorpayPaymentId: response.razorpay_payment_id,
-        razorpayOrderId: response.razorpay_order_id
-      };
 
-      console.log('Creating booking with data:', bookingData);
-      const docRef = await addDoc(bookingsRef, bookingData);
-      
-      // Verify the booking was created
-      const bookingDoc = await getDoc(docRef);
-      if (bookingDoc.exists()) {
-        console.log('Booking verified in database:', bookingDoc.data());
-        const bookingDataWithId = {
-          id: docRef.id,
-          ...bookingDoc.data()
-        };
-        setBookingData(bookingDataWithId);
-        
-        // Store booking data in localStorage
-        const allBookings = JSON.parse(localStorage.getItem('eventBookings') || '[]');
-        allBookings.push(bookingDataWithId);
-        localStorage.setItem('eventBookings', JSON.stringify(allBookings));
-        
-        // Store in special keys to trigger notification and refresh
-        localStorage.setItem('newBooking', JSON.stringify(bookingDataWithId));
-        localStorage.setItem('refreshBookings', 'true');
-        // Set flag to notify EventsPage and UserEventsPage to refresh
-        localStorage.setItem('eventsUpdated', 'true');
-        
-        // Store latest booking for ticket display
-        localStorage.setItem('latestBooking', JSON.stringify(bookingDataWithId));
-        
-        // NEW: Store in a global key that both pages will check
-        localStorage.setItem('latestEventBooking', JSON.stringify({
-          eventId: eventId,
-          bookingId: docRef.id,
-          timestamp: Date.now()
-        }));
-        
-        // NEW: Force immediate refresh by directly updating localStorage values
-        // that the pages check every 500ms
-        localStorage.setItem('forceRefresh', 'true');
-      }
-      
-      setPaymentSuccess(true);
-      showNotification('Payment successful! Your booking is confirmed.', 'success');
-      
-      // Redirect to dashboard after a short delay to show the success message
-      setTimeout(() => {
-        navigate('/dashboard');
-      }, 1500);
-    } catch (error) {
-      console.error('Error creating booking after payment:', error);
-      showNotification('Payment successful but there was an issue creating your booking. Please contact support.', 'error');
+    const verifiedBooking = response && response.booking;
+    if (verifiedBooking) {
+      setBookingData(verifiedBooking);
+      localStorage.setItem('latestBooking', JSON.stringify(verifiedBooking));
     }
+
+    localStorage.setItem('refreshBookings', 'true');
+    localStorage.setItem('eventsUpdated', 'true');
+    setPaymentSuccess(true);
+    showNotification('Payment successful! Your booking is confirmed.', 'success');
+
+    if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    redirectTimerRef.current = setTimeout(() => {
+      navigate('/dashboard');
+    }, 1500);
   };
 
   // New function to handle failed Razorpay payment
@@ -494,27 +372,14 @@ const Payments = () => {
                 <div className="ticket-content">
                   <div className="ticket-qr">
                     <QRCodeCanvas
-                      value={`${window.location.origin}/ticket?data=${encodeURIComponent(JSON.stringify({ 
-                        id: bookingData.id, 
-                        event: bookingData.eventName, 
-                        date: bookingData.eventDate?.toDate ? bookingData.eventDate.toDate() : new Date(bookingData.eventDate),
-                        time: bookingData.eventTime,
-                        user: bookingData.userName || user.name,
-                        userId: bookingData.userId || user.uid,
-                        location: bookingData.eventLocation,
-                        userEmail: bookingData.userEmail || user.email,
-                        phoneNumber: bookingData.phoneNumber || user.phoneNumber,
-                        bookingDate: bookingData.bookingDate?.toDate ? bookingData.bookingDate.toDate() : new Date(bookingData.bookingDate),
-                        isFreeTrial: bookingData.isFreeTrial,
-                        status: bookingData.status
-                      }))}`}
+                      value={`${window.location.origin}/ticket?id=${encodeURIComponent(bookingData.id)}`}
                       size={isMobile ? 100 : 128}
                       aria-label="Event ticket QR code"
                     />
                   </div>
                   <div className="ticket-details">
                     <p><strong>Event:</strong> {bookingData.eventName}</p>
-                    <p><strong>Date:</strong> {bookingData.eventDate?.toDate ? formatDate(bookingData.eventDate.toDate()) : formatDate(new Date(bookingData.eventDate))}</p>
+                    <p><strong>Date:</strong> {formatDate(toDate(bookingData.eventDate))}</p>
                     <p><strong>Time:</strong> {bookingData.eventTime}</p>
                     <p><strong>Location:</strong> {bookingData.eventLocation}</p>
                     <p><strong>Booking ID:</strong> {bookingData.id}</p>
@@ -575,7 +440,7 @@ const Payments = () => {
             <div className="event-details-card">
               <h2>Event Details</h2>
               <div className="event-info">
-                <h3>{event.title}</h3>
+                <h3>{event.title || event.name}</h3>
                 <p className="event-date">{formatEventDate(event.date)}</p>
                 <p className="event-time">{event.time}</p>
                 <p className="event-location">{event.location}</p>
@@ -590,7 +455,7 @@ const Payments = () => {
                     </div>
                   ) : (
                     <div className="price">
-                      <span>₹100</span>
+                      <span>₹{Number.isFinite(Number(event.price)) && Number(event.price) > 0 ? Number(event.price) : 99}</span>
                     </div>
                   )}
                 </div>
@@ -616,10 +481,10 @@ const Payments = () => {
                 </div>
               ) : (
                 <div className="razorpay-payment-section">
-                  <p>Complete your payment of ₹100 using Razorpay:</p>
+                  <p>Complete your payment of ₹{Number.isFinite(Number(event.price)) && Number(event.price) > 0 ? Number(event.price) : 99} using Razorpay:</p>
                   <PaymentButton
-                    amount={100}
-                    eventName={event.title}
+                    amount={Number.isFinite(Number(event.price)) && Number(event.price) > 0 ? Number(event.price) : 99}
+                    eventName={event.title || event.name || 'Community Event'}
                     eventId={String(event.id)}
                     onPaymentSuccess={handlePaymentSuccess}
                     onPaymentFailure={handlePaymentFailure}

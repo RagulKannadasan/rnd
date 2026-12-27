@@ -4,6 +4,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import firebaseService from '../services/firebaseService';
+import { getNormalizedPhone } from '../utils/authFetch';
 import { formatDate } from '../utils/dateUtils';
 import './EventsPage.css';
 
@@ -43,42 +44,16 @@ function EventsPage() {
       );
       
       if (weeklyCommunityRun) {
-        // Ensure the event ID is properly set as a string
-        const eventWithProperId = {
+        setMainEvent({
           ...weeklyCommunityRun,
           id: String(weeklyCommunityRun.id)
-        };
-        setMainEvent(eventWithProperId);
-      } else {
-        // Fallback to default event if not found
-        setMainEvent({
-          id: 'event_001',
-          name: 'Weekly Community Run',
-          date: new Date().toISOString().split('T')[0],
-          time: '07:00 AM',
-          location: 'C3 Cafe, City Park',
-          description: 'Join fellow runners for an unforgettable experience.',
-          image: '/upcoming-events.jpeg',
-          status: 'Open for Registration',
-          participants: 25,
-          maxParticipants: 50
         });
+      } else {
+        setMainEvent(null);
       }
     } catch (error) {
       console.error('Error fetching main event:', error);
-      // Fallback to default event on error
-      setMainEvent({
-        id: 'event_001',
-        name: 'Weekly Community Run',
-        date: new Date().toISOString().split('T')[0],
-        time: '07:00 AM',
-        location: 'C3 Cafe, City Park',
-        description: 'Join fellow runners for an unforgettable experience.',
-        image: '/upcoming-events.jpeg',
-        status: 'Open for Registration',
-        participants: 25,
-        maxParticipants: 50
-      });
+      setMainEvent(null);
     } finally {
       setLoading(false);
     }
@@ -129,22 +104,17 @@ function EventsPage() {
       // Check for latest event booking (new approach)
       const latestEventBooking = localStorage.getItem('latestEventBooking');
       if (latestEventBooking) {
-        // Refresh user bookings
+        localStorage.removeItem('latestEventBooking');
         if (user && user.uid) {
           fetchUserBookings(user.uid);
         }
-        // Also refresh the main event
         setLastRefresh(Date.now());
       }
     };
 
-    // Check immediately when component mounts
     checkForRefresh();
-
-    // Check periodically (every 500ms) for faster updates
-    const interval = setInterval(checkForRefresh, 500);
-    
-    return () => clearInterval(interval);
+    window.addEventListener('storage', checkForRefresh);
+    return () => window.removeEventListener('storage', checkForRefresh);
   }, [user]);
 
   // Add auto-refresh when page becomes visible
@@ -176,9 +146,9 @@ function EventsPage() {
 
         const userObject = {
           uid: currentUser.uid,
-          name: currentUser.displayName || userData.displayName || 'User',
+          name: currentUser.displayName || userData.displayName || userData.fullName || 'User',
           email: currentUser.email || userData.email,
-          phoneNumber: userData.phoneNumber || '',
+          phoneNumber: getNormalizedPhone(currentUser, userData),
         };
         setUser(userObject);
         fetchUserBookings(userObject.uid);
@@ -458,9 +428,11 @@ function EventsPage() {
     }
   };
 
-  // Calculate progress percentage
   const getProgressPercentage = (participants, maxParticipants) => {
-    return (participants / maxParticipants) * 100;
+    const max = Number(maxParticipants);
+    const count = Number(participants);
+    if (!Number.isFinite(max) || max <= 0 || !Number.isFinite(count) || count <= 0) return 0;
+    return Math.min(100, Math.max(0, (count / max) * 100));
   };
 
   if (loading) {
@@ -525,12 +497,6 @@ function EventsPage() {
                     </div>
                     <div className="progress-text">
                       {mainEvent.participants || 0} of {mainEvent.maxParticipants || 50} spots filled
-                    </div>
-                    <div className="progress-bar">
-                      <div 
-                        className="progress-fill" 
-                        style={{ width: `${(mainEvent.participants || 0 / mainEvent.maxParticipants || 50) * 100}%` }}
-                      ></div>
                     </div>
                   </div>
                 </div>

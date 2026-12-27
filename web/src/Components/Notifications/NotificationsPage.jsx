@@ -10,6 +10,7 @@ const NotificationsPage = () => {
   const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -31,22 +32,22 @@ const NotificationsPage = () => {
       // Fetch notifications for the user
       const notificationsRef = collection(db, 'notifications');
       const q = query(
-        notificationsRef, 
+        notificationsRef,
         where('userId', '==', userId),
         orderBy('createdAt', 'desc')
       );
       const querySnapshot = await getDocs(q);
-      
+
       const userNotifications = querySnapshot.docs.map(doc => ({
         id: doc.id,
         ...doc.data()
       }));
-      
-      console.log('Fetched notifications:', userNotifications);
+
       setNotifications(userNotifications);
+      setError(null);
     } catch (error) {
       console.error('Error fetching notifications:', error);
-      // Show error to user
+      setError('Failed to load notifications. Please refresh and try again.');
     }
   };
 
@@ -105,7 +106,11 @@ const NotificationsPage = () => {
       <div className="notifications-page">
         <div className="notifications-container">
           <h1>Notifications</h1>
-          {notifications.length === 0 ? (
+          {error ? (
+            <div className="no-notifications">
+              <p>{error}</p>
+            </div>
+          ) : notifications.length === 0 ? (
             <div className="no-notifications">
               <p>You have no notifications at this time.</p>
             </div>

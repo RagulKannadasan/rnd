@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { formatDate } from '../../utils/dateUtils';
+import { formatDate, toDate } from '../../utils/dateUtils';
 import './analytics.css'; // <--- CSS IMPORT ADDED HERE
 
 const Analytics = () => {
@@ -41,23 +41,24 @@ const Analytics = () => {
         Premium: allUsers.filter(u => u.planType === 'Premium').length
       };
       
-      // Calculate registration types
+      // Calculate registration types accurately (track unknown separately)
       const registrationTypes = {
         contact_form: allUsers.filter(u => u.registrationType === 'contact_form').length,
-        mobile_otp: allUsers.filter(u => u.registrationType !== 'contact_form').length
+        mobile_otp: allUsers.filter(u => u.registrationType === 'mobile_otp' || (!u.registrationType && (u.phoneNumber || u.phone))).length,
+        other: allUsers.filter(u => u.registrationType && u.registrationType !== 'contact_form' && u.registrationType !== 'mobile_otp').length
       };
       
-      // Calculate monthly trends (last 6 months)
+      // Calculate monthly trends (last 6 months) with full end-of-month boundary
       const now = new Date();
       const registrationTrends = [];
       
       for (let i = 5; i >= 0; i--) {
-        const monthStart = new Date(now.getFullYear(), now.getMonth() - i, 1);
-        const monthEnd = new Date(now.getFullYear(), now.getMonth() - i + 1, 0);
+        const monthStart = new Date(now.getFullYear(), now.getMonth() - i, 1, 0, 0, 0, 0);
+        const monthEnd = new Date(now.getFullYear(), now.getMonth() - i + 1, 0, 23, 59, 59, 999);
         
         const monthUsers = allUsers.filter(user => {
-          const createdAt = user.createdAt?.toDate?.() || new Date(user.createdAt);
-          return createdAt >= monthStart && createdAt <= monthEnd;
+          const createdAt = toDate(user.createdAt);
+          return createdAt && createdAt >= monthStart && createdAt <= monthEnd;
         });
         
         registrationTrends.push({

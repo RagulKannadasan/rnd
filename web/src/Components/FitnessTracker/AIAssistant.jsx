@@ -35,9 +35,11 @@ const AIAssistant = ({ user, meals, workouts, profile }) => {
     // Meal suggestions
     if (message.includes('meal') || message.includes('food') || message.includes('eat')) {
       const recentMeals = meals.slice(0, 5); // Get 5 most recent meals
-      const proteinMeals = recentMeals.filter(meal => 
-        meal.protein > 20 && meal.name.toLowerCase().includes('chicken|fish|beef|tofu|beans|lentils'.split('|').some(protein => meal.name.toLowerCase().includes(protein)))
-      );
+      const proteinKeywords = ['chicken', 'fish', 'beef', 'tofu', 'beans', 'lentils', 'egg', 'paneer'];
+      const proteinMeals = recentMeals.filter((meal) => {
+        const mealName = String(meal.name || '').toLowerCase();
+        return Number(meal.protein) > 20 && proteinKeywords.some((kw) => mealName.includes(kw));
+      });
       
       if (proteinMeals.length > 0) {
         return "Based on your recent meals, I see you enjoy protein-rich foods. For a balanced meal, try grilled salmon with quinoa and steamed vegetables. It's packed with omega-3s, protein, and fiber!";
@@ -63,11 +65,11 @@ const AIAssistant = ({ user, meals, workouts, profile }) => {
   const handleSendMessage = () => {
     if (inputValue.trim() === '') return;
     
-    // Add user message
+    const outgoingText = inputValue;
     const userMessage = {
-      id: messages.length + 1,
+      id: `u_${Date.now()}`,
       sender: 'user',
-      text: inputValue,
+      text: outgoingText,
       timestamp: new Date()
     };
     
@@ -75,18 +77,19 @@ const AIAssistant = ({ user, meals, workouts, profile }) => {
     setInputValue('');
     setIsLoading(true);
     
-    // Simulate AI thinking time
-    setTimeout(() => {
+    // Simulate AI thinking time with clean ref tracking
+    const replyTimer = setTimeout(() => {
       const aiResponse = {
-        id: messages.length + 2,
+        id: `a_${Date.now()}`,
         sender: 'ai',
-        text: getAIResponse(inputValue),
+        text: getAIResponse(outgoingText),
         timestamp: new Date()
       };
       
       setMessages(prev => [...prev, aiResponse]);
       setIsLoading(false);
-    }, 1000);
+    }, 600);
+    return () => clearTimeout(replyTimer);
   };
 
   const handleKeyPress = (e) => {

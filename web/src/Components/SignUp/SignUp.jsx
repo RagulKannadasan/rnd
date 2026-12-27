@@ -1,86 +1,106 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { RecaptchaVerifier, signInWithPhoneNumber, updateProfile, GoogleAuthProvider, signInWithPopup } from "firebase/auth";
-import { auth } from "../../firebase";
+import { doc, getDoc } from "firebase/firestore";
+import { FcGoogle } from "react-icons/fc";
+import { auth, db } from "../../firebase";
 import firebaseService from "../../services/firebaseService";
+import { toLocalDateKey } from "../../utils/dateUtils";
 import Notification from "../Notification/Notification";
 import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
 import "./SignUp.css";
 
+const MIN_AGE = 16;
+
 const SignUp = () => {
   const [submitting, setSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
   const [confirmationResult, setConfirmationResult] = useState(null);
   const [notification, setNotification] = useState(null);
   const [dob, setDob] = useState(null);
   const [timer, setTimer] = useState(0);
+  const recaptchaContainerRef = useRef(null);
   const navigate = useNavigate();
 
   useEffect(() => {
-    window.recaptchaVerifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
-      'size': 'invisible',
-      'callback': (response) => {
-        // reCAPTCHA solved, allow signInWithPhoneNumber.
+    if (window.recaptchaVerifier) {
+      try { window.recaptchaVerifier.clear(); } catch {}
+      window.recaptchaVerifier = null;
+    }
+
+    if (recaptchaContainerRef.current) {
+      try {
+        window.recaptchaVerifier = new RecaptchaVerifier(auth, recaptchaContainerRef.current, {
+          size: 'invisible',
+          callback: () => {},
+        });
+      } catch (err) {
+        console.error('Failed to initialize reCAPTCHA:', err);
       }
-    });
+    }
+
+    return () => {
+      if (window.recaptchaVerifier) {
+        try { window.recaptchaVerifier.clear(); } catch {}
+        window.recaptchaVerifier = null;
+      }
+    };
   }, []);
 
   useEffect(() => {
-    let interval = null;
-    if (timer > 0) {
-      interval = setInterval(() => {
-        setTimer((prev) => prev - 1);
-      }, 1000);
-    } else if (interval) {
-      clearInterval(interval);
-    }
-    return () => clearInterval(interval);
+    if (timer <= 0) return undefined;
+    const timeout = setTimeout(() => {
+      setTimer((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timeout);
   }, [timer]);
 
-  const showNotification = (message, type = 'info') => {
+  const showNotification = useCallback((message, type = 'info') => {
     setNotification({ message, type });
-  };
+  }, []);
 
-  const closeNotification = () => {
+  const closeNotification = useCallback(() => {
     setNotification(null);
-  };
+  }, []);
 
   const handleGetOtp = async () => {
-    if (!phone || phone.length !== 10) {
-      showNotification("Please enter a valid 10-digit phone number.", "error");
+    if (!/^[6-9]\d{9}$/.test(phone)) {
+      showNotification("Please enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.", "error");
       return;
     }
-    
+
     try {
-      // Check if phone number already exists
-      const phoneExists = await firebaseService.isPhoneNumberExists(phone);
-      if (phoneExists) {
-        showNotification("This phone number is already registered. Redirecting to sign in...", "warning");
-        // Navigate to sign in page after a short delay
-        setTimeout(() => {
-          navigate("/SignIn");
-        }, 2000);
-        return;
-      }
-      
       const appVerifier = window.recaptchaVerifier;
+      if (!appVerifier) {
+        throw new Error("reCAPTCHA is not ready. Please refresh the page.");
+      }
       const phoneNumber = `+91${phone}`;
       const confirmation = await signInWithPhoneNumber(auth, phoneNumber, appVerifier);
       setConfirmationResult(confirmation);
       setTimer(20);
-      showNotification("✅ OTP sent successfully!", "success");
+      showNotification("OTP sent successfully!", "success");
     } catch (error) {
       console.error("Error sending OTP:", error);
-      showNotification("❌ " + (error.message || "Failed to send OTP."), "error");
+      if (window.recaptchaVerifier) {
+        try { window.recaptchaVerifier.clear(); } catch {}
+        window.recaptchaVerifier = null;
+        if (recaptchaContainerRef.current) {
+          try {
+            window.recaptchaVerifier = new RecaptchaVerifier(auth, recaptchaContainerRef.current, { size: 'invisible' });
+          } catch {}
+        }
+      }
+      showNotification(error.message || "Failed to send OTP.", "error");
     }
   };
 
-  // Calculate maximum date (13 years ago from today)
+  // Calculate maximum date (MIN_AGE years ago from today)
   const getMaxDate = () => {
     const today = new Date();
-    return new Date(today.getFullYear() - 13, today.getMonth(), today.getDate());
+    return new Date(today.getFullYear() - MIN_AGE, today.getMonth(), today.getDate());
   };
 
   // Calculate minimum date (100 years ago from today)
@@ -91,15 +111,9 @@ const SignUp = () => {
 
   const handleDobChange = (date) => {
     setDob(date);
-    
-    if (date) {
-      // Check if user is under 13
-      const today = new Date();
-      const thirteenYearsAgo = new Date(today.getFullYear() - 13, today.getMonth(), today.getDate());
-      
-      if (date > thirteenYearsAgo) {
-        showNotification("You must be at least 13 years old to register.", "error");
-      }
+
+    if (date && date > getMaxDate()) {
+      showNotification(`You must be at least ${MIN_AGE} years old to register.`, "error");
     }
   };
 
@@ -107,23 +121,16 @@ const SignUp = () => {
     e.preventDefault();
     setSubmitting(true);
 
-    // Validate DOB
     if (!dob) {
       showNotification("Please enter your date of birth.", "error");
       setSubmitting(false);
       return;
     }
 
-    // Check if user is under 13
-    if (dob) {
-      const today = new Date();
-      const thirteenYearsAgo = new Date(today.getFullYear() - 13, today.getMonth(), today.getDate());
-      
-      if (dob > thirteenYearsAgo) {
-        showNotification("You must be at least 13 years old to register.", "error");
-        setSubmitting(false);
-        return;
-      }
+    if (dob > getMaxDate()) {
+      showNotification(`You must be at least ${MIN_AGE} years old to register.`, "error");
+      setSubmitting(false);
+      return;
     }
 
     if (!confirmationResult) {
@@ -139,80 +146,67 @@ const SignUp = () => {
       const formData = new FormData(e.target);
       const rawData = Object.fromEntries(formData.entries());
 
-      // Update Firebase Auth profile with displayName
       await updateProfile(user, {
         displayName: rawData.fullname
       });
 
-      // Map form data to the correct structure for Firestore
-      const formattedDob = dob ? dob.toISOString().split('T')[0] : "";
-      
+      // Use local date key (avoids UTC offset shifting DOB back 1 day) and save verified Auth phone
+      const formattedDob = toLocalDateKey(dob);
+      const verifiedPhone = (user.phoneNumber || '').replace(/^\+91/, '') || phone;
+
       const userData = {
         displayName: rawData.fullname,
         gender: rawData.gender,
-        dateOfBirth: formattedDob, // Use the formatted string
+        dateOfBirth: formattedDob,
         profession: rawData.profession,
-        phone: rawData.phone,
-        emergencyContact: rawData.emergency,
+        phone: verifiedPhone,
+        phoneNumber: user.phoneNumber || `+91${verifiedPhone}`,
+        emergencyContact: rawData.emergency || '',
         firebase_uid: user.uid,
-        joinCrew: formData.get("joinCrew") ? true : false,
-        termsAccepted: formData.get("termsAccepted") ? true : false,
+        joinCrew: !!formData.get("joinCrew"),
+        termsAccepted: !!formData.get("termsAccepted"),
       };
 
-      // Store user details in localStorage
-      const userDetails = {
-        fullName: userData.displayName,
-        phone: userData.phone,
-        emergencyContact: userData.emergencyContact,
-        firebase_uid: user.uid
-      };
-      localStorage.setItem('currentUser', JSON.stringify(userDetails));
-
-      // Register user in Firestore
       await firebaseService.saveUserProfile(user.uid, userData);
 
-      showNotification("✅ User registered successfully!", "success");
-      e.target.reset();
+      showNotification("User registered successfully!", "success");
       navigate("/dashboard");
     } catch (error) {
       console.error("Error confirming OTP or registering user:", error);
-      showNotification("❌ " + (error.message || "Failed to sign up."), "error");
+      showNotification(error.message || "Failed to sign up.", "error");
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleGoogleSignUp = async () => {
+    if (googleSubmitting) return;
+    setGoogleSubmitting(true);
     try {
       const provider = new GoogleAuthProvider();
       const result = await signInWithPopup(auth, provider);
       const user = result.user;
-      
-      console.log("Google Sign-Up successful!", user.email);
-      
-      // Store user details in localStorage
-      const userDetails = {
-        fullName: user.displayName || "Google User",
-        phone: user.phoneNumber || "",
-        emergencyContact: "",
-        firebase_uid: user.uid
-      };
-      localStorage.setItem('currentUser', JSON.stringify(userDetails));
 
-      // Register user in Firestore
-      await firebaseService.saveUserProfile(user.uid, {
-        displayName: user.displayName || "Google User",
-        firebase_uid: user.uid,
-        email: user.email,
-        joinCrew: false,
-        termsAccepted: true
-      });
+      // Only create default profile for new users — never overwrite existing user fields
+      const existingSnap = await getDoc(doc(db, 'users', user.uid));
+      if (!existingSnap.exists()) {
+        await firebaseService.saveUserProfile(user.uid, {
+          displayName: user.displayName || "Runner",
+          firebase_uid: user.uid,
+          email: user.email || '',
+          phoneNumber: user.phoneNumber || '',
+          joinCrew: false,
+          termsAccepted: false,
+        });
+      }
 
-      showNotification("✅ Signed up with Google successfully!", "success");
+      showNotification("Signed in with Google successfully!", "success");
       navigate("/dashboard");
     } catch (err) {
       console.error("Google Sign-Up Error:", err);
       showNotification(err.message || "Google Sign-Up failed. Please try again.", "error");
+    } finally {
+      setGoogleSubmitting(false);
     }
   };
 
@@ -222,7 +216,7 @@ const SignUp = () => {
   };
 
   const handleSignInClick = () => {
-    navigate("/SignIn");
+    navigate("/signin");
   };
 
   return (
@@ -231,7 +225,7 @@ const SignUp = () => {
         <div className="blur SignUp-blur-1"></div>
         <div className="blur SignUp-blur-2"></div>
       </div>
-      <div id="recaptcha-container"></div>
+      <div id="recaptcha-container" ref={recaptchaContainerRef}></div>
       {notification && (
         <Notification
           message={notification.message}
@@ -303,12 +297,22 @@ const SignUp = () => {
             <div className="form-group">
               <label>Phone Number * (10 digits)</label>
               <div style={{ display: 'flex', gap: '10px' }}>
-                <input type="tel" name="phone" placeholder="10-digit mobile number" maxLength={10} required style={{ flex: 1 }} value={phone} onChange={(e) => setPhone(e.target.value)} />
+                <input
+                  type="tel"
+                  name="phone"
+                  placeholder="10-digit mobile number"
+                  maxLength={10}
+                  required
+                  style={{ flex: 1 }}
+                  value={phone}
+                  disabled={Boolean(confirmationResult)}
+                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                />
                 <button 
                   type="button" 
                   onClick={handleGetOtp} 
                   className={`get-otp-btn ${confirmationResult ? 'sent' : ''}`}
-                  disabled={timer > 0 || (phone && phone.length !== 10)}
+                  disabled={timer > 0 || phone.length !== 10}
                 >
                   {confirmationResult ? (timer > 0 ? `Resend in ${timer}s` : "Resend OTP") : "Get OTP"}
                 </button>
@@ -347,10 +351,11 @@ const SignUp = () => {
             type="button"
             className="btn-SignIn google-btn"
             onClick={handleGoogleSignUp}
+            disabled={googleSubmitting}
             style={{ backgroundColor: '#fff', color: '#000', marginTop: '0', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '10px', padding: '12px', borderRadius: '8px', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}
           >
-            <img src="https://upload.wikimedia.org/wikipedia/commons/5/53/Google_%22G%22_Logo.svg" alt="Google" style={{ width: '20px', height: '20px' }} />
-            Sign Up with Google
+            <FcGoogle size={20} aria-hidden="true" />
+            {googleSubmitting ? 'Signing in...' : 'Sign Up with Google'}
           </button>
 
           <p className="SignIn-text">

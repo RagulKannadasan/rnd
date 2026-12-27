@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { toDate, formatDate, toLocalDateKey } from '../../utils/dateUtils';
 import './PlanExpirationNotification.css';
 
 const PlanExpirationNotification = ({ bookings, onDismiss }) => {
@@ -6,105 +7,55 @@ const PlanExpirationNotification = ({ bookings, onDismiss }) => {
   const [expiringPlan, setExpiringPlan] = useState(null);
 
   useEffect(() => {
-    // Check if there are bookings and find plans that are about to expire
-    if (bookings && bookings.length > 0) {
-      const now = new Date();
-      const threeDaysFromNow = new Date();
-      threeDaysFromNow.setDate(threeDaysFromNow.getDate() + 3); // 3 days warning period
+    if (!bookings || bookings.length === 0) return;
 
-      // Find the most recent paid booking
-      const paidBookings = bookings.filter(booking => !booking.isFreeTrial);
-      
-      if (paidBookings.length > 0) {
-        // Sort by booking date to get the most recent
-        const sortedPaidBookings = paidBookings.sort((a, b) => {
-          let dateA, dateB;
-          
-          if (a.bookingDate instanceof Date) {
-            dateA = a.bookingDate;
-          } else if (a.bookingDate?.toDate && typeof a.bookingDate.toDate === 'function') {
-            dateA = a.bookingDate.toDate();
-          } else if (typeof a.bookingDate === 'string') {
-            dateA = new Date(a.bookingDate);
-          } else if (a.bookingDate) {
-            dateA = new Date(a.bookingDate);
-          } else {
-            dateA = new Date();
-          }
-          
-          if (b.bookingDate instanceof Date) {
-            dateB = b.bookingDate;
-          } else if (b.bookingDate?.toDate && typeof b.bookingDate.toDate === 'function') {
-            dateB = b.bookingDate.toDate();
-          } else if (typeof b.bookingDate === 'string') {
-            dateB = new Date(b.bookingDate);
-          } else if (b.bookingDate) {
-            dateB = new Date(b.bookingDate);
-          } else {
-            dateB = new Date();
-          }
-          
-          return dateB - dateA; // Descending order
-        });
-        
-        const mostRecentPaidBooking = sortedPaidBookings[0];
-        
-        // Calculate plan end date based on plan type
-        const planStartDate = mostRecentPaidBooking.bookingDate || mostRecentPaidBooking.eventDate;
-        let planEndDate = null;
-        
-        if (planStartDate) {
-          // Determine plan duration based on plan name
-          let planDuration = 30; // Default to 30 days (monthly)
-          
-          // Check plan name for duration indicators
-          const planName = mostRecentPaidBooking.eventName || '';
-          if (planName.toLowerCase().includes('week') || planName.toLowerCase().includes('weekly')) {
-            planDuration = 7; // Weekly plan
-          } else if (planName.toLowerCase().includes('month') || planName.toLowerCase().includes('monthly')) {
-            planDuration = 30; // Monthly plan
-          } else if (planName.toLowerCase().includes('year') || planName.toLowerCase().includes('annual')) {
-            planDuration = 365; // Annual plan
-          }
-          
-          planEndDate = new Date(planStartDate);
-          planEndDate.setDate(planEndDate.getDate() + planDuration);
+    const now = new Date();
+    const threeDaysFromNow = new Date(now);
+    threeDaysFromNow.setDate(threeDaysFromNow.getDate() + 3);
+
+    const isFree = (b) => b.isFreeTrial === true || b.mode === 'free_trial' || b.paymentMethod === 'free_trial';
+    const paidBookings = bookings.filter((b) => !isFree(b));
+    if (paidBookings.length === 0) return;
+
+    const sortedPaidBookings = [...paidBookings].sort((a, b) => {
+      const dateA = toDate(a.bookingDate || a.createdAt) || new Date(0);
+      const dateB = toDate(b.bookingDate || b.createdAt) || new Date(0);
+      return dateB - dateA;
+    });
+
+    const mostRecentPaidBooking = sortedPaidBookings[0];
+    let planEndDate = toDate(mostRecentPaidBooking.planExpiresAt);
+
+    if (!planEndDate) {
+      const planStartDate = toDate(mostRecentPaidBooking.bookingDate || mostRecentPaidBooking.eventDate);
+      if (planStartDate) {
+        const planName = String(mostRecentPaidBooking.eventName || '').toLowerCase();
+        let planDuration = 30;
+        if (planName.includes('week') || planName.includes('pay-per-run')) planDuration = 7;
+        else if (planName.includes('year') || planName.includes('annual')) planDuration = 365;
+        planEndDate = new Date(planStartDate);
+        planEndDate.setDate(planEndDate.getDate() + planDuration);
+      }
+    }
+
+    if (planEndDate && planEndDate >= now && planEndDate <= threeDaysFromNow) {
+      const endKey = toLocalDateKey(planEndDate);
+      const todayKey = toLocalDateKey(now);
+      const notificationKey = `planExpiration_${mostRecentPaidBooking.id}_${endKey}`;
+      try {
+        if (localStorage.getItem(notificationKey) !== todayKey) {
+          setExpiringPlan({ ...mostRecentPaidBooking, endDate: planEndDate });
+          setShowNotification(true);
+          localStorage.setItem(notificationKey, todayKey);
         }
-        
-        // Check if plan is expiring within 3 days
-        if (planEndDate && planEndDate >= now && planEndDate <= threeDaysFromNow) {
-          // Check if we've already shown this notification recently
-          const notificationKey = `planExpiration_${mostRecentPaidBooking.id}_${planEndDate.toISOString().split('T')[0]}`;
-          const lastShown = localStorage.getItem(notificationKey);
-          const today = new Date().toISOString().split('T')[0];
-          
-          if (lastShown !== today) {
-            setExpiringPlan({
-              ...mostRecentPaidBooking,
-              endDate: planEndDate
-            });
-            setShowNotification(true);
-            
-            // Store that we've shown this notification today
-            localStorage.setItem(notificationKey, today);
-          }
-        }
+      } catch {
+        setExpiringPlan({ ...mostRecentPaidBooking, endDate: planEndDate });
+        setShowNotification(true);
       }
     }
   }, [bookings]);
 
   if (!showNotification || !expiringPlan) return null;
-
-  // Format the end date as dd/mm/yy
-  const formatDate = (date) => {
-    if (!date || !(date instanceof Date)) return 'Date not available';
-    const day = String(date.getDate()).padStart(2, '0');
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const year = String(date.getFullYear()).slice(-2);
-    return `${day}/${month}/${year}`;
-  };
-
-  const endDateFormatted = formatDate(expiringPlan.endDate);
 
   return (
     <div className="plan-expiration-notification">
@@ -112,10 +63,11 @@ const PlanExpirationNotification = ({ bookings, onDismiss }) => {
         <div className="notification-icon">⚠️</div>
         <div className="notification-text">
           <h4>Plan Expiring Soon!</h4>
-          <p>Your {expiringPlan.eventName || 'plan'} will expire on {endDateFormatted}. Renew now to continue enjoying our services.</p>
+          <p>Your {expiringPlan.eventName || 'plan'} will expire on {formatDate(expiringPlan.endDate)}. Renew now to continue enjoying our services.</p>
         </div>
-        <button 
+        <button
           className="notification-close"
+          aria-label="Dismiss notification"
           onClick={() => {
             setShowNotification(false);
             if (onDismiss) onDismiss();

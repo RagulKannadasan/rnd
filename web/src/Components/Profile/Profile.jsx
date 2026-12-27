@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { updateProfile, deleteUser } from 'firebase/auth';
-import { doc, getDoc, setDoc, deleteDoc } from 'firebase/firestore';
+import { onAuthStateChanged, updateProfile, deleteUser } from 'firebase/auth';
+import { doc, getDoc, setDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../../firebase';
 import { FaUser, FaEdit, FaSave, FaTimes, FaChartLine, FaTrophy, FaMapMarkerAlt, FaPhone, FaEnvelope, FaBirthdayCake, FaVenusMars, FaInstagram, FaRunning } from 'react-icons/fa';
 import DashboardNav from '../DashboardNav/DashboardNav';
@@ -30,48 +30,47 @@ const UserProfile = () => {
   const [saving, setSaving] = useState(false);
   const [popupError, setPopupError] = useState(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [initialFormData, setInitialFormData] = useState(null);
 
   useEffect(() => {
-    const fetchUserData = async () => {
-      const currentUser = auth.currentUser;
-      if (currentUser) {
-        try {
-          const userDocRef = doc(db, 'users', currentUser.uid);
-          const userDoc = await getDoc(userDocRef);
-          
-          let userData = {};
-          if (userDoc.exists()) {
-            userData = userDoc.data();
-          }
-          
-          setUser(currentUser);
-          setFormData({
-            displayName: currentUser.displayName || userData.displayName || '',
-            email: currentUser.email || userData.email || '',
-            phone: currentUser.phoneNumber || userData.phone || '',
-            age: userData.age || '',
-            profession: userData.profession || '',
-            fitnessLevel: userData.fitnessLevel || 'beginner',
-            goals: Array.isArray(userData.goals) ? userData.goals : [],
-            gender: userData.gender || '',
-            dateOfBirth: userData.dateOfBirth || '',
-            emergencyContact: userData.emergencyContact || '',
-            instagram: userData.instagram || '',
-            joinCrew: userData.joinCrew || false
-          });
-        } catch (err) {
-          console.error('Error fetching user data:', err);
-          setPopupError('Failed to load profile data.');
-        } finally {
-          setLoading(false);
-        }
-      } else {
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      if (!currentUser) {
         setLoading(false);
-        navigate('/dashboard');
+        navigate('/signin');
+        return;
       }
-    };
 
-    fetchUserData();
+      try {
+        const userDocRef = doc(db, 'users', currentUser.uid);
+        const userDoc = await getDoc(userDocRef);
+        const userData = userDoc.exists() ? userDoc.data() : {};
+        const loaded = {
+          displayName: currentUser.displayName || userData.displayName || '',
+          email: currentUser.email || userData.email || '',
+          phone: currentUser.phoneNumber || userData.phone || userData.phoneNumber || '',
+          age: userData.age || '',
+          profession: userData.profession || '',
+          fitnessLevel: userData.fitnessLevel || 'beginner',
+          goals: Array.isArray(userData.goals) ? userData.goals : [],
+          gender: userData.gender || '',
+          dateOfBirth: userData.dateOfBirth || '',
+          emergencyContact: userData.emergencyContact || '',
+          instagram: userData.instagram || '',
+          joinCrew: userData.joinCrew || false
+        };
+
+        setUser(currentUser);
+        setFormData(loaded);
+        setInitialFormData(loaded);
+      } catch (err) {
+        console.error('Error fetching user data:', err);
+        setPopupError('Failed to load profile data.');
+      } finally {
+        setLoading(false);
+      }
+    });
+
+    return () => unsubscribe();
   }, [navigate]);
 
   const handleInputChange = (e) => {
@@ -97,23 +96,29 @@ const UserProfile = () => {
         });
       }
       
-      const userDocRef = doc(db, 'users', auth.currentUser.uid);
-      await setDoc(userDocRef, {
-        displayName: formData.displayName,
-        email: formData.email,
+      const cleanedGoals = Array.isArray(formData.goals)
+        ? formData.goals.map((g) => String(g).trim()).filter(Boolean)
+        : [];
+      const authEmail = auth.currentUser.email || formData.email || '';
+      const updated = {
+        displayName: formData.displayName.trim(),
+        email: authEmail,
         phone: formData.phone || '',
-        age: formData.age || '',
+        age: formData.age ? Number(formData.age) || '' : '',
         profession: formData.profession || '',
         fitnessLevel: formData.fitnessLevel || 'beginner',
-        goals: Array.isArray(formData.goals) ? formData.goals : [],
+        goals: cleanedGoals,
         gender: formData.gender || '',
         dateOfBirth: formData.dateOfBirth || '',
         emergencyContact: formData.emergencyContact || '',
         instagram: formData.instagram || '',
-        joinCrew: formData.joinCrew || false,
-        updatedAt: new Date()
-      }, { merge: true });
-      
+        joinCrew: !!formData.joinCrew,
+        updatedAt: serverTimestamp()
+      };
+
+      const userDocRef = doc(db, 'users', auth.currentUser.uid);
+      await setDoc(userDocRef, updated, { merge: true });
+      setInitialFormData({ ...formData, displayName: updated.displayName, email: authEmail, goals: cleanedGoals });
       setIsEditing(false);
     } catch (err) {
       console.error('Error updating profile:', err);
@@ -124,11 +129,11 @@ const UserProfile = () => {
   };
 
   const handleCancel = () => {
-    if (auth.currentUser) {
-      window.location.reload();
-    } else {
-      navigate('/dashboard');
+    if (initialFormData) {
+      setFormData(initialFormData);
     }
+    setPopupError(null);
+    setIsEditing(false);
   };
 
   const handleDeleteAccount = () => {
@@ -148,12 +153,11 @@ const UserProfile = () => {
     const uid = currentUser.uid;
   
     try {
-      // 1. Delete the user from Firebase Authentication
+      // 1. Delete Firestore profile while user is still authenticated (otherwise rules deny delete)
+      await deleteDoc(doc(db, 'users', uid));
+
+      // 2. Delete the Firebase Authentication user
       await deleteUser(currentUser);
-  
-      // 2. If successful, delete the user's document from Firestore
-      const userDocRef = doc(db, 'users', uid);
-      await deleteDoc(userDocRef);
   
       // 3. Redirect to the sign-in page
       navigate('/signin');

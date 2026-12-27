@@ -16,15 +16,17 @@ const SwipeableLayout = ({ children }) => {
   const navigate = useNavigate();
 
   const handlers = useSwipeable({
-    onSwipedLeft: () => {
-      // Swiping left moves to the next tab in the array
+    onSwipedLeft: (eventData) => {
+      if (eventData.event?.target?.closest?.('[data-no-swipe], input, textarea, select')) return;
+      if (Math.abs(eventData.deltaX) < Math.abs(eventData.deltaY) * 1.5) return;
       const currentIndex = SWIPEABLE_ROUTES.indexOf(location.pathname);
       if (currentIndex !== -1 && currentIndex < SWIPEABLE_ROUTES.length - 1) {
         navigate(SWIPEABLE_ROUTES[currentIndex + 1]);
       }
     },
-    onSwipedRight: () => {
-      // Swiping right moves to the previous tab in the array
+    onSwipedRight: (eventData) => {
+      if (eventData.event?.target?.closest?.('[data-no-swipe], input, textarea, select')) return;
+      if (Math.abs(eventData.deltaX) < Math.abs(eventData.deltaY) * 1.5) return;
       const currentIndex = SWIPEABLE_ROUTES.indexOf(location.pathname);
       if (currentIndex !== -1 && currentIndex > 0) {
         navigate(SWIPEABLE_ROUTES[currentIndex - 1]);
@@ -32,8 +34,8 @@ const SwipeableLayout = ({ children }) => {
     },
     trackTouch: true,
     trackMouse: false,
-    delta: 50, // Require at least 50px of movement to trigger a swipe
-    swipeDuration: 500, // Maximum time (ms) for a swipe to be recognized
+    delta: 65,
+    swipeDuration: 500,
   });
 
   // Check if we are currently on one of the swipeable routes

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import fitnessService from '../../services/fitnessService';
+import { toLocalDateKey } from '../../utils/dateUtils';
 import { getApiUrl } from '../../services/apiConfig';
 
 const MealTracker = ({ user }) => {
@@ -92,22 +93,19 @@ const MealTracker = ({ user }) => {
           'rice bowl': 1.2 // 120g average
         };
         
-        // Check if we have a special factor for this food
-        let multiplier;
+        // Respect selected unit: apply average piece weights ONLY when unit is 'pieces'
+        let multiplier = conversionFactors[unit] || conversionFactors.grams;
         const foodNameLower = foodName.toLowerCase();
         let foundSpecial = false;
-        
-        for (const [specialFood, factor] of Object.entries(specialFoodFactors)) {
-          if (foodNameLower.includes(specialFood)) {
-            multiplier = quantity * factor;
-            foundSpecial = true;
-            break;
+
+        if (unit === 'pieces') {
+          for (const [specialFood, factor] of Object.entries(specialFoodFactors)) {
+            if (foodNameLower.includes(specialFood)) {
+              multiplier = quantity * factor;
+              foundSpecial = true;
+              break;
+            }
           }
-        }
-        
-        // If no special factor found, use general conversion
-        if (!foundSpecial) {
-          multiplier = conversionFactors[unit] || conversionFactors.grams;
         }
         
         // Update the form fields with the calculated nutrition data
@@ -165,10 +163,10 @@ const MealTracker = ({ user }) => {
       if (user && user.uid) {
         const mealData = {
           ...newMeal,
-          calories: parseInt(newMeal.calories) || 0,
-          protein: parseInt(newMeal.protein) || 0,
-          carbs: parseInt(newMeal.carbs) || 0,
-          fat: parseInt(newMeal.fat) || 0
+          calories: parseFloat(newMeal.calories) || 0,
+          protein: Math.round((parseFloat(newMeal.protein) || 0) * 10) / 10,
+          carbs: Math.round((parseFloat(newMeal.carbs) || 0) * 10) / 10,
+          fat: Math.round((parseFloat(newMeal.fat) || 0) * 10) / 10
         };
         
         const result = await fitnessService.logMeal(user.uid, mealData);
@@ -185,7 +183,7 @@ const MealTracker = ({ user }) => {
             carbs: '',
             fat: '',
             mealType: 'breakfast',
-            date: new Date().toISOString().split('T')[0]
+            date: toLocalDateKey()
           });
           // Reset quantity and unit
           setFoodQuantity('');
@@ -203,20 +201,24 @@ const MealTracker = ({ user }) => {
   };
 
   const deleteMeal = async (mealId) => {
-    // In a real implementation, you would delete from Firebase
-    // For now, we'll just remove from local state
-    setMeals(meals.filter(meal => meal.id !== mealId));
-    setMessage('Meal deleted successfully!');
-    
-    // Dispatch a custom event to notify the dashboard to refresh
-    window.dispatchEvent(new CustomEvent('mealDeleted', { detail: { userId: user.uid } }));
+    try {
+      await fitnessService.deleteMeal(mealId);
+      setMeals((prev) => prev.filter((meal) => meal.id !== mealId));
+      setMessage('Meal deleted successfully!');
+      window.dispatchEvent(new CustomEvent('mealDeleted', { detail: { userId: user.uid } }));
+    } catch (error) {
+      console.error('Error deleting meal:', error);
+      setMessage('Error deleting meal: ' + error.message);
+    }
   };
 
-  // Calculate daily totals
+  // Calculate daily totals honoring user-selected date (local timezone)
   const calculateDailyTotals = () => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = toLocalDateKey();
     const todayMeals = meals.filter(meal => {
-      // Check if meal has a loggedAt timestamp
+      if (meal.date) {
+        return meal.date === today;
+      }
       if (meal.loggedAt) {
         // Firebase timestamp might be a Firestore Timestamp object or a regular Date
         let mealDate;
@@ -292,7 +294,7 @@ const MealTracker = ({ user }) => {
       <h2>Meal Tracker</h2>
       
       {message && (
-        <div className={`message ${message.includes('Error') ? 'error' : 'success'}`}>
+        <div className={`message ${/error|failed|could not/i.test(message) ? 'error' : 'success'}`}>
           {message}
         </div>
       )}

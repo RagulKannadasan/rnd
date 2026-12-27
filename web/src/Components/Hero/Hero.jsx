@@ -185,11 +185,13 @@ const Hero = () => {
                 zIndex: 1001,
               }}
             >
-              <Link to="/SignIn" style={styles.item} onClick={() => setMenuOpen(false)}>
-                Log in
-              </Link>
+              {!isLoggedIn && (
+                <Link to="/signin" style={styles.item} onClick={() => setMenuOpen(false)}>
+                  Log in
+                </Link>
+              )}
               <Link to={isLoggedIn ? "/dashboard" : "/signup"} style={styles.cta} onClick={() => setMenuOpen(false)}>
-                {isLoggedIn ? "Explore" : "Sign Up"}
+                {isLoggedIn ? "Dashboard" : "Sign Up"}
               </Link>
             </div>
           )}
@@ -221,7 +223,7 @@ const Hero = () => {
           </div>
           <div className="heart-rate-content">
             <span className="heart-rate-title">Where Runners</span>
-            <span className="heart-rate-subtitle">Turns Thinkers</span>
+            <span className="heart-rate-subtitle">Turn Thinkers</span>
           </div>
         </motion.div>
 
@@ -275,7 +277,7 @@ const Hero = () => {
             <div className="ai-features">
               <div className="feature">
                 <span className="feature-icon">✓</span>
-                <span>Daily caorie tracker</span>
+                <span>Daily calorie tracker</span>
               </div>
               <div className="feature">
                 <span className="feature-icon">✓</span>

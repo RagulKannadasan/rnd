@@ -1,21 +1,24 @@
 const { getRazorpay } = require('../_lib/razorpay');
 const { handleOptions, requireMethod } = require('../_lib/http');
+const { requireAdmin } = require('../_lib/auth');
+
+const PAYMENT_ID_RE = /^pay_[A-Za-z0-9]+$/;
 
 module.exports = async function handler(req, res) {
   if (handleOptions(req, res)) return;
   if (!requireMethod(req, res, 'GET')) return;
 
+  const adminUser = await requireAdmin(req, res);
+  if (!adminUser) return;
+
   const { paymentId } = req.query || {};
-  if (!paymentId) {
-    return res.status(400).json({ error: 'Missing paymentId parameter' });
+  if (!paymentId || !PAYMENT_ID_RE.test(paymentId)) {
+    return res.status(400).json({ error: 'Invalid payment ID format' });
   }
 
   const { razorpay } = getRazorpay();
   if (!razorpay) {
-    return res.status(500).json({
-      error: 'Payment service not available',
-      message: 'Razorpay service is not properly configured on the server.',
-    });
+    return res.status(500).json({ error: 'Payment service not available' });
   }
 
   try {
@@ -41,25 +44,14 @@ module.exports = async function handler(req, res) {
       status: payment.status,
     });
   } catch (error) {
-    console.error('Error fetching payment details:', error);
+    console.error('Error fetching payment details:', error.message);
 
     if (error.statusCode === 404) {
-      return res.status(404).json({
-        error: 'Payment not found',
-        message: 'The specified payment could not be found.',
-        statusCode: 404,
-      });
+      return res.status(404).json({ error: 'Payment not found' });
     }
     if (error.statusCode === 401) {
-      return res.status(401).json({
-        error: 'Authentication failed',
-        message: 'Invalid Razorpay credentials.',
-        statusCode: 401,
-      });
+      return res.status(401).json({ error: 'Authentication failed' });
     }
-    return res.status(500).json({
-      error: 'Failed to fetch payment details',
-      message: error.message || 'An unexpected error occurred while fetching payment details.',
-    });
+    return res.status(500).json({ error: 'Failed to fetch payment details' });
   }
 };

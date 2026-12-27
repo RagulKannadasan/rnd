@@ -192,11 +192,7 @@ const ManageEvents = () => {
                 await addDoc(collection(db, 'upcomingEvents'), eventData);
             }
             
-            // Reset booking options
-            setBookingStatus('closed');
-            setCloseBookingTime('');
-            
-            // Set flag to notify UserEventsPage to refresh
+            // Refresh event data without resetting the selected bookingStatus
             localStorage.setItem('eventsUpdated', 'true');
             alert('Main upcoming event updated successfully!');
             fetchMainUpcomingEvent(); // Refresh the data
@@ -236,16 +232,24 @@ const ManageEvents = () => {
         try {
             let imageUrl = pastEvent.imageUrl;
             
-            // If there's a file to upload
+            // Validate & sanitize uploaded image before sending to Firebase Storage
             if (pastEvent.imageFile) {
-                // Create a reference to the file in Firebase Storage
-                const imageRef = ref(storage, `past-events/${Date.now()}-${pastEvent.imageFile.name}`);
-                
-                // Upload the file
+                const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+                if (!allowedTypes.includes(pastEvent.imageFile.type)) {
+                    alert('Please upload a JPEG, PNG, WebP, or GIF image.');
+                    return;
+                }
+                if (pastEvent.imageFile.size > 5 * 1024 * 1024) {
+                    alert('Image must be 5 MB or smaller.');
+                    return;
+                }
+                const safeName = pastEvent.imageFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+                const imageRef = ref(storage, `past-events/${Date.now()}-${safeName}`);
                 await uploadBytes(imageRef, pastEvent.imageFile);
-                
-                // Get the download URL
                 imageUrl = await getDownloadURL(imageRef);
+            } else if (imageUrl && !/^(\/|https?:\/\/)/i.test(imageUrl.trim())) {
+                alert('Please provide a valid http(s) or relative image URL.');
+                return;
             }
             
             // Prepare data for Firestore

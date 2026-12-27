@@ -1,5 +1,8 @@
 const crypto = require('crypto');
 
+let cachedToken = null;
+let tokenExpiresAt = 0;
+
 function getServiceAccount() {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
   if (!raw) return null;
@@ -28,7 +31,12 @@ function base64UrlEncode(input) {
 }
 
 async function getAccessToken(serviceAccount) {
-  const now = Math.floor(Date.now() / 1000);
+  const nowMs = Date.now();
+  if (cachedToken && nowMs < tokenExpiresAt) {
+    return cachedToken;
+  }
+
+  const now = Math.floor(nowMs / 1000);
   const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const payload = base64UrlEncode(JSON.stringify({
     iss: serviceAccount.client_email,
@@ -52,6 +60,7 @@ async function getAccessToken(serviceAccount) {
       grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
       assertion,
     }),
+    signal: AbortSignal.timeout(10000),
   });
 
   if (!tokenRes.ok) {
@@ -60,7 +69,10 @@ async function getAccessToken(serviceAccount) {
   }
 
   const tokenData = await tokenRes.json();
-  return tokenData.access_token;
+  cachedToken = tokenData.access_token;
+  const expiresInMs = (Number(tokenData.expires_in) || 3600) * 1000;
+  tokenExpiresAt = nowMs + Math.max(60000, expiresInMs - 120000);
+  return cachedToken;
 }
 
 function toFirestoreValue(value) {
@@ -68,6 +80,7 @@ function toFirestoreValue(value) {
   if (value instanceof Date) return { timestampValue: value.toISOString() };
   if (typeof value === 'boolean') return { booleanValue: value };
   if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return { nullValue: null };
     return Number.isInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
   }
   if (typeof value === 'string') return { stringValue: value };
@@ -84,28 +97,65 @@ function toFirestoreValue(value) {
   return { stringValue: String(value) };
 }
 
-async function addDocument(collectionName, data) {
-  const serviceAccount = getServiceAccount();
-  if (!serviceAccount) {
-    return null;
+function fromFirestoreValue(val) {
+  if (!val || typeof val !== 'object') return null;
+  if ('nullValue' in val) return null;
+  if ('booleanValue' in val) return val.booleanValue;
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('stringValue' in val) return val.stringValue;
+  if ('timestampValue' in val) return val.timestampValue;
+  if ('arrayValue' in val) {
+    return ((val.arrayValue && val.arrayValue.values) || []).map(fromFirestoreValue);
   }
+  if ('mapValue' in val) {
+    const out = {};
+    const fields = (val.mapValue && val.mapValue.fields) || {};
+    for (const [k, v] of Object.entries(fields)) {
+      out[k] = fromFirestoreValue(v);
+    }
+    return out;
+  }
+  return null;
+}
 
-  const accessToken = await getAccessToken(serviceAccount);
+function docToObject(doc) {
+  const out = { id: doc.name ? doc.name.split('/').pop() : null };
+  const fields = doc.fields || {};
+  for (const [k, v] of Object.entries(fields)) {
+    out[k] = fromFirestoreValue(v);
+  }
+  return out;
+}
+
+function encodeFields(data) {
   const fields = {};
   for (const [key, value] of Object.entries(data)) {
     if (value !== undefined) {
       fields[key] = toFirestoreValue(value);
     }
   }
+  return fields;
+}
 
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(serviceAccount.project_id)}/databases/(default)/documents/${encodeURIComponent(collectionName)}`;
+function baseUrl(serviceAccount) {
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(serviceAccount.project_id)}/databases/(default)/documents`;
+}
+
+async function addDocument(collectionName, data) {
+  const serviceAccount = getServiceAccount();
+  if (!serviceAccount) return null;
+
+  const accessToken = await getAccessToken(serviceAccount);
+  const url = `${baseUrl(serviceAccount)}/${encodeURIComponent(collectionName)}`;
   const res = await fetch(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ fields }),
+    body: JSON.stringify({ fields: encodeFields(data) }),
+    signal: AbortSignal.timeout(10000),
   });
 
   if (!res.ok) {
@@ -114,11 +164,141 @@ async function addDocument(collectionName, data) {
   }
 
   const doc = await res.json();
-  const id = doc.name ? doc.name.split('/').pop() : null;
-  return { id, name: doc.name };
+  return { id: doc.name ? doc.name.split('/').pop() : null, name: doc.name };
+}
+
+async function setDocument(collectionName, docId, data, { merge = false } = {}) {
+  const serviceAccount = getServiceAccount();
+  if (!serviceAccount) return null;
+
+  const accessToken = await getAccessToken(serviceAccount);
+  const params = new URLSearchParams();
+  if (merge) {
+    for (const key of Object.keys(data)) {
+      if (data[key] !== undefined) {
+        params.append('updateMask.fieldPaths', key);
+      }
+    }
+  }
+
+  const qs = params.toString();
+  const url = `${baseUrl(serviceAccount)}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}${qs ? `?${qs}` : ''}`;
+  const res = await fetch(url, {
+    method: 'PATCH',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ fields: encodeFields(data) }),
+    signal: AbortSignal.timeout(10000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Firestore REST set failed (${res.status}): ${errText}`);
+  }
+
+  const doc = await res.json();
+  return { id: docId, name: doc.name };
+}
+
+async function getDocument(collectionName, docId) {
+  const serviceAccount = getServiceAccount();
+  if (!serviceAccount) return null;
+
+  const accessToken = await getAccessToken(serviceAccount);
+  const url = `${baseUrl(serviceAccount)}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(10000),
+  });
+
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Firestore REST read failed (${res.status}): ${errText}`);
+  }
+
+  return docToObject(await res.json());
+}
+
+async function listCollection(collectionName, pageSize = 500) {
+  const serviceAccount = getServiceAccount();
+  if (!serviceAccount) return [];
+
+  const accessToken = await getAccessToken(serviceAccount);
+  const docs = [];
+  let pageToken = '';
+
+  do {
+    const params = new URLSearchParams({ pageSize: String(Math.min(pageSize, 1000)) });
+    if (pageToken) params.set('pageToken', pageToken);
+    const url = `${baseUrl(serviceAccount)}/${encodeURIComponent(collectionName)}?${params.toString()}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Firestore REST list failed (${res.status}): ${errText}`);
+    }
+
+    const data = await res.json();
+    for (const doc of data.documents || []) {
+      docs.push(docToObject(doc));
+    }
+    pageToken = data.nextPageToken || '';
+  } while (pageToken && docs.length < 2000);
+
+  return docs;
+}
+
+async function queryByField(collectionName, fieldPath, value, op = 'EQUAL') {
+  const serviceAccount = getServiceAccount();
+  if (!serviceAccount) return [];
+
+  const accessToken = await getAccessToken(serviceAccount);
+  const url = `${baseUrl(serviceAccount)}:runQuery`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: collectionName }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath },
+            op,
+            value: toFirestoreValue(value),
+          },
+        },
+      },
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Firestore REST query failed (${res.status}): ${errText}`);
+  }
+
+  const rows = await res.json();
+  return rows.filter((row) => row.document).map((row) => docToObject(row.document));
 }
 
 module.exports = {
   isConfigured,
   addDocument,
+  setDocument,
+  getDocument,
+  listCollection,
+  queryByField,
+  toFirestoreValue,
+  fromFirestoreValue,
 };

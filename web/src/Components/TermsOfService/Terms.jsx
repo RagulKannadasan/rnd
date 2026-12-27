@@ -9,6 +9,7 @@ const Terms = () => {
       <div className="terms">
         <div className="terms-container">
           <h1>Terms of Service</h1>
+          <p><strong>Last Updated:</strong> December 28, 2026</p>
           
           <p>Welcome to Run and Develop. We're glad you're here. These Terms of Service ("Terms") explain how our website and services work. By using runanddevelop.com, creating an account, or booking a slot, you agree to these Terms. We value respect, transparency, and community, and we request you to read this carefully.</p>
           
