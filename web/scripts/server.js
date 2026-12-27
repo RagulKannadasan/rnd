@@ -49,6 +49,8 @@ const allowedOrigins = [
   'https://rndtest.netlify.app',
   'https://runanddevelop.com',
   'https://*.netlify.app',
+  // Vercel frontend URLs
+  'https://*.vercel.app',
   // Render frontend URLs (if you deploy frontend to Render)
   'https://*.onrender.com'
 ];

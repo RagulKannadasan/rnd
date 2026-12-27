@@ -32,19 +32,26 @@ const TabManager = () => {
     if (!SWIPEABLE_ROUTES.includes(location.pathname)) return;
 
     const tabsToMount = SWIPEABLE_ROUTES.filter(path => !mountedTabs.has(path));
+    const timerIds = [];
     
     if (tabsToMount.length > 0) {
       tabsToMount.forEach((path, index) => {
-        setTimeout(() => {
+        const id = setTimeout(() => {
           setMountedTabs(prev => {
             const next = new Set(prev);
             next.add(path);
             return next;
           });
         }, 1500 + (index * 800)); // Delay initial load by 1.5s, then stagger by 800ms
+        timerIds.push(id);
       });
     }
-  }, [location.pathname]); // Add location.pathname to catch when user navigates to a tab for the first time
+
+    return () => {
+      timerIds.forEach(id => clearTimeout(id));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname]);
 
   const activeIndex = SWIPEABLE_ROUTES.indexOf(location.pathname);
 
@@ -82,33 +89,41 @@ const TabManager = () => {
   return (
     <div style={{ position: 'relative', width: '100%', height: '100vh', overflow: 'hidden', backgroundColor: '#1a1a1a' }}>
       <DashboardNav />
-      <Suspense fallback={<LoadingRunner />}>
-        {mountedTabs.has('/dashboard') && (
-          <div style={getTabStyle('/dashboard')}>
+      {mountedTabs.has('/dashboard') && (
+        <div style={getTabStyle('/dashboard')}>
+          <Suspense fallback={<LoadingRunner />}>
             <Dashboard />
-          </div>
-        )}
-        {mountedTabs.has('/community') && (
-          <div style={getTabStyle('/community')}>
+          </Suspense>
+        </div>
+      )}
+      {mountedTabs.has('/community') && (
+        <div style={getTabStyle('/community')}>
+          <Suspense fallback={null}>
             <Community />
-          </div>
-        )}
-        {mountedTabs.has('/user-events') && (
-          <div style={getTabStyle('/user-events')}>
+          </Suspense>
+        </div>
+      )}
+      {mountedTabs.has('/user-events') && (
+        <div style={getTabStyle('/user-events')}>
+          <Suspense fallback={null}>
             <UserEventsPage />
-          </div>
-        )}
-        {mountedTabs.has('/plans') && (
-          <div style={getTabStyle('/plans')}>
+          </Suspense>
+        </div>
+      )}
+      {mountedTabs.has('/plans') && (
+        <div style={getTabStyle('/plans')}>
+          <Suspense fallback={null}>
             <PlansPage />
-          </div>
-        )}
-        {mountedTabs.has('/fitness') && (
-          <div style={getTabStyle('/fitness')}>
+          </Suspense>
+        </div>
+      )}
+      {mountedTabs.has('/fitness') && (
+        <div style={getTabStyle('/fitness')}>
+          <Suspense fallback={null}>
             <FitnessTracker />
-          </div>
-        )}
-      </Suspense>
+          </Suspense>
+        </div>
+      )}
     </div>
   );
 };
