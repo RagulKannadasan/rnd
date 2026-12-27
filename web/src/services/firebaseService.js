@@ -18,6 +18,8 @@ import {
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '../firebase';
 
+import { getCached, setCached, invalidateCache } from '../utils/memoryCache';
+
 class FirebaseService {
   // Collections
   COLLECTIONS = {
@@ -510,41 +512,37 @@ class FirebaseService {
     }
   }
 
-  // Event Management
-  async getUpcomingEvents() {
+  // Event Management (cached for 10 min; invalidated on writes)
+  async getUpcomingEvents({ forceRefresh = false } = {}) {
+    const cacheKey = 'events:upcoming';
+    if (!forceRefresh) {
+      const cached = getCached(cacheKey);
+      if (cached !== undefined) return cached;
+    }
     try {
       const eventsRef = collection(db, this.COLLECTIONS.UPCOMING_EVENTS);
-      const q = query(eventsRef, orderBy('date', 'desc'));
+      const q = query(eventsRef, orderBy('date', 'desc'), limit(25));
       const querySnapshot = await getDocs(q);
-      const events = [];
-      querySnapshot.forEach((doc) => {
-        events.push({
-          id: doc.id,
-          ...doc.data()
-        });
-      });
-      console.log('Fetched upcoming events:', events);
-      return events;
+      const events = querySnapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+      return setCached(cacheKey, events, 10 * 60 * 1000);
     } catch (error) {
       console.error('Error getting upcoming events:', error);
       return [];
     }
   }
 
-  async getPastEvents() {
+  async getPastEvents({ forceRefresh = false } = {}) {
+    const cacheKey = 'events:past';
+    if (!forceRefresh) {
+      const cached = getCached(cacheKey);
+      if (cached !== undefined) return cached;
+    }
     try {
       const eventsRef = collection(db, this.COLLECTIONS.PAST_EVENTS);
-      const q = query(eventsRef, orderBy('date', 'desc'));
+      const q = query(eventsRef, orderBy('date', 'desc'), limit(25));
       const querySnapshot = await getDocs(q);
-      const events = [];
-      querySnapshot.forEach((doc) => {
-        events.push({
-          id: doc.id,
-          ...doc.data()
-        });
-      });
-      console.log('Fetched past events:', events);
-      return events;
+      const events = querySnapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+      return setCached(cacheKey, events, 10 * 60 * 1000);
     } catch (error) {
       console.error('Error getting past events:', error);
       return [];
@@ -558,6 +556,7 @@ class FirebaseService {
         ...eventData,
         updatedAt: serverTimestamp()
       });
+      invalidateCache('events:upcoming');
       return { success: true, message: 'Upcoming event updated successfully' };
     } catch (error) {
       console.error('Error updating upcoming event:', error);
@@ -572,6 +571,7 @@ class FirebaseService {
         ...eventData,
         updatedAt: serverTimestamp()
       });
+      invalidateCache('events:past');
       return { success: true, message: 'Past event updated successfully' };
     } catch (error) {
       console.error('Error updating past event:', error);
@@ -583,6 +583,7 @@ class FirebaseService {
     try {
       const eventRef = doc(db, this.COLLECTIONS.UPCOMING_EVENTS, eventId);
       await deleteDoc(eventRef);
+      invalidateCache('events:upcoming');
       return { success: true, message: 'Upcoming event deleted successfully' };
     } catch (error) {
       console.error('Error deleting upcoming event:', error);
@@ -594,6 +595,7 @@ class FirebaseService {
     try {
       const eventRef = doc(db, this.COLLECTIONS.PAST_EVENTS, eventId);
       await deleteDoc(eventRef);
+      invalidateCache('events:past');
       return { success: true, message: 'Past event deleted successfully' };
     } catch (error) {
       console.error('Error deleting past event:', error);

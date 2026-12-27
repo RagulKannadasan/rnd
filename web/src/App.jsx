@@ -8,6 +8,7 @@ import {
 import React, { useEffect, Suspense, lazy } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase';
+import { invalidateCache } from './utils/memoryCache';
 
 import InstallPrompt from './Components/InstallPrompt/InstallPrompt';
 import LoadingRunner from './Components/LoadingRunner/LoadingRunner';
@@ -122,6 +123,7 @@ function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (!user) {
+        invalidateCache();
         clearUserLocalStorage();
       }
     });

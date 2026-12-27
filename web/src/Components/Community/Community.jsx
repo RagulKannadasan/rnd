@@ -143,7 +143,8 @@ const Community = () => {
       collection(db, 'notifications'),
       where('userId', '==', currentUser.uid),
       where('read', '==', false),
-      orderBy('createdAt', 'desc')
+      orderBy('createdAt', 'desc'),
+      limit(15)
     );
     const unsub = onSnapshot(notificationsQuery, (snapshot) => {
       snapshot.docChanges().forEach((change) => {

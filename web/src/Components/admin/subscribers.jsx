@@ -29,69 +29,58 @@ const Subscribers = () => {
       setLoading(true);
       setError(null);
 
-      const usersRef = collection(db, 'users');
-      const q = query(usersRef, orderBy('createdAt', 'desc'));
-      const querySnapshot = await getDocs(q);
+      // Fetch users, bookings, and contacts ONCE (3 reads total instead of 4N+1 per-user queries)
+      const [usersSnapshot, bookingsSnapshot, contactsSnapshot] = await Promise.all([
+        getDocs(query(collection(db, 'users'), orderBy('createdAt', 'desc'))),
+        getDocs(collection(db, 'bookings')),
+        getDocs(collection(db, 'contacts')),
+      ]);
 
-      // Create an array of promises to fetch session count for each user
-      const userPromises = querySnapshot.docs.map(async (doc) => {
-        const data = doc.data();
-        
-        // Calculate actual session count from bookings
-        let totalSessions = 0;
-        try {
-          // Create an array to hold all booking promises
-          const bookingPromises = [];
-          
-          // 1. Fetch from bookings collection by userId
-          bookingPromises.push(
-            getDocs(query(
-              collection(db, 'bookings'),
-              where('userId', '==', doc.id)
-            )).then(snapshot => snapshot.size)
-          );
-          
-          // 2. Fetch from contacts collection by userId
-          bookingPromises.push(
-            getDocs(query(
-              collection(db, 'contacts'),
-              where('userId', '==', doc.id)
-            )).then(snapshot => snapshot.size)
-          );
-          
-          // 3. If user has phone number, also check by phone number
-          if (data.phoneNumber || data.phone) {
-            const phoneNumber = data.phoneNumber || data.phone;
-            
-            // Fetch from bookings by phone number
-            bookingPromises.push(
-              getDocs(query(
-                collection(db, 'bookings'),
-                where('phoneNumber', '==', phoneNumber)
-              )).then(snapshot => snapshot.size)
-            );
-            
-            // Fetch from contacts by phone number
-            bookingPromises.push(
-              getDocs(query(
-                collection(db, 'contacts'),
-                where('phone', '==', phoneNumber)
-              )).then(snapshot => snapshot.size)
-            );
+      // Deduplicate bookings per user by doc ID (prevents double-counting uid + phone matches)
+      const sessionSetsByUid = new Map();
+      const addSession = (uid, key) => {
+        if (!uid) return;
+        if (!sessionSetsByUid.has(uid)) sessionSetsByUid.set(uid, new Set());
+        sessionSetsByUid.get(uid).add(key);
+      };
+
+      const uidsByPhone = new Map();
+      usersSnapshot.docs.forEach((userDoc) => {
+        const d = userDoc.data();
+        const phone = d.phoneNumber || d.phone;
+        if (phone) {
+          const digits = String(phone).replace(/\D/g, '').slice(-10);
+          if (digits.length === 10) {
+            if (!uidsByPhone.has(digits)) uidsByPhone.set(digits, []);
+            uidsByPhone.get(digits).push(userDoc.id);
           }
-          
-          // Wait for all booking counts to be fetched
-          const results = await Promise.all(bookingPromises);
-          
-          // Sum all booking counts
-          totalSessions = results.reduce((sum, count) => sum + count, 0);
-        } catch (bookingsError) {
-          console.error('Error fetching bookings for user:', doc.id, bookingsError);
-          totalSessions = data.totalSessions || 0; // Fallback to stored value
         }
+      });
+
+      const indexRecords = (snapshot, prefix, phoneField) => {
+        snapshot.docs.forEach((rec) => {
+          const d = rec.data();
+          const key = `${prefix}:${rec.id}`;
+          if (d.userId) addSession(d.userId, key);
+          const phone = d[phoneField] || d.phoneNumber || d.phone;
+          if (phone) {
+            const digits = String(phone).replace(/\D/g, '').slice(-10);
+            const matchedUids = uidsByPhone.get(digits) || [];
+            matchedUids.forEach((uid) => addSession(uid, key));
+          }
+        });
+      };
+
+      indexRecords(bookingsSnapshot, 'b', 'phoneNumber');
+      indexRecords(contactsSnapshot, 'c', 'phone');
+
+      const subscribersData = usersSnapshot.docs.map((userDoc) => {
+        const data = userDoc.data();
+        const sessionSet = sessionSetsByUid.get(userDoc.id);
+        const totalSessions = sessionSet ? sessionSet.size : (data.totalSessions || 0);
 
         return {
-          id: doc.id,
+          id: userDoc.id,
           name: data.fullName || data.displayName || data.name || 'Unknown User',
           email: data.email || 'N/A',
           phone: data.phoneNumber || data.phone || 'N/A',
@@ -106,10 +95,7 @@ const Subscribers = () => {
         };
       });
 
-      // Wait for all user data to be fetched
-      const fetchedSubscribers = await Promise.all(userPromises);
-
-      setSubscribers(fetchedSubscribers);
+      setSubscribers(subscribersData);
     } catch (err) {
       console.error('Error fetching subscribers:', err);
       setError('Failed to load subscribers. Please try again.');

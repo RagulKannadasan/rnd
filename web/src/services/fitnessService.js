@@ -1,6 +1,22 @@
-// Fitness tracking service for database operations
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, addDoc, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
+// Fitness tracking service for database operations (with in-memory TTL cache & zero-read merge writes)
+import {
+  doc,
+  getDoc,
+  setDoc,
+  deleteDoc,
+  collection,
+  addDoc,
+  query,
+  where,
+  limit,
+  getDocs,
+  serverTimestamp,
+} from 'firebase/firestore';
 import { db } from '../firebase';
+import { getCached, setCached, invalidateCache } from '../utils/memoryCache';
+
+const PROFILE_TTL_MS = 5 * 60 * 1000;
+const LOGS_TTL_MS = 2 * 60 * 1000;
 
 class FitnessService {
   COLLECTIONS = {
@@ -8,35 +24,23 @@ class FitnessService {
     MEAL_LOGS: 'mealLogs',
     WORKOUT_LOGS: 'workoutLogs',
     USER_GOALS: 'userGoals',
-    NUTRITION_DATA: 'nutritionData'
+    NUTRITION_DATA: 'nutritionData',
   };
 
-  // User Profile Management
+  // Direct merge write: 0 reads + 1 write (saves 50% vs getDoc -> updateDoc/setDoc)
   async saveUserProfile(userId, profileData) {
     try {
       const profileRef = doc(db, this.COLLECTIONS.USER_PROFILES, userId);
-      
-      // Check if profile exists
-      const profileSnap = await getDoc(profileRef);
-      
-      if (profileSnap.exists()) {
-        // Update existing profile
-        await updateDoc(profileRef, {
+      await setDoc(
+        profileRef,
+        {
+          userId,
           ...profileData,
-          updatedAt: serverTimestamp()
-        });
-        console.log('User profile updated successfully');
-      } else {
-        // Create new profile
-        await setDoc(profileRef, {
-          userId: userId,
-          ...profileData,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        });
-        console.log('New user profile created successfully');
-      }
-      
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      invalidateCache(`fitnessProfile:${userId}`);
       return { success: true, message: 'Profile saved successfully' };
     } catch (error) {
       console.error('Error saving user profile:', error);
@@ -45,43 +49,32 @@ class FitnessService {
   }
 
   async getUserProfile(userId) {
+    const cacheKey = `fitnessProfile:${userId}`;
+    const cached = getCached(cacheKey);
+    if (cached !== undefined) return cached;
+
     try {
-      const profileRef = doc(db, this.COLLECTIONS.USER_PROFILES, userId);
-      const profileSnap = await getDoc(profileRef);
-      
-      if (!profileSnap.exists()) {
-        return { success: false, message: 'Profile not found' };
-      }
-      
-      return {
-        success: true,
-        data: profileSnap.data()
-      };
+      const profileSnap = await getDoc(doc(db, this.COLLECTIONS.USER_PROFILES, userId));
+      const result = profileSnap.exists()
+        ? { success: true, data: profileSnap.data() }
+        : { success: false, message: 'Profile not found' };
+      return setCached(cacheKey, result, PROFILE_TTL_MS);
     } catch (error) {
       console.error('Error getting user profile:', error);
       throw new Error('Failed to get profile: ' + error.message);
     }
   }
 
-  // Meal Logging
   async logMeal(userId, mealData) {
     try {
-      const mealsRef = collection(db, this.COLLECTIONS.MEAL_LOGS);
-      
-      const meal = {
-        userId: userId,
+      const docRef = await addDoc(collection(db, this.COLLECTIONS.MEAL_LOGS), {
+        userId,
         ...mealData,
         loggedAt: serverTimestamp(),
-        createdAt: serverTimestamp()
-      };
-      
-      const docRef = await addDoc(mealsRef, meal);
-      
-      return { 
-        success: true, 
-        message: 'Meal logged successfully',
-        mealId: docRef.id
-      };
+        createdAt: serverTimestamp(),
+      });
+      invalidateCache(`meals:${userId}`);
+      return { success: true, message: 'Meal logged successfully', mealId: docRef.id };
     } catch (error) {
       console.error('Error logging meal:', error);
       throw new Error('Failed to log meal: ' + error.message);
@@ -89,60 +82,42 @@ class FitnessService {
   }
 
   async getUserMeals(userId, limitCount = 50) {
+    const cacheKey = `meals:${userId}:${limitCount}`;
+    const cached = getCached(cacheKey);
+    if (cached !== undefined) return cached;
+
     try {
-      const mealsRef = collection(db, this.COLLECTIONS.MEAL_LOGS);
-      // Remove the orderBy clause that requires a composite index
       const q = query(
-        mealsRef,
-        where('userId', '==', userId)
-        // Removed orderBy('loggedAt', 'desc') to avoid index requirement
+        collection(db, this.COLLECTIONS.MEAL_LOGS),
+        where('userId', '==', userId),
+        limit(limitCount)
       );
-      
       const querySnapshot = await getDocs(q);
-      const meals = [];
-      
-      querySnapshot.forEach((doc) => {
-        meals.push({
-          id: doc.id,
-          ...doc.data()
-        });
-      });
-      
-      // Sort manually in JavaScript instead of using Firestore orderBy
+      const meals = querySnapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+
       meals.sort((a, b) => {
-        // Handle cases where loggedAt might not exist
         const dateA = a.loggedAt ? (a.loggedAt.toDate ? a.loggedAt.toDate() : new Date(a.loggedAt)) : new Date(0);
         const dateB = b.loggedAt ? (b.loggedAt.toDate ? b.loggedAt.toDate() : new Date(b.loggedAt)) : new Date(0);
-        return dateB - dateA; // Descending order (newest first)
+        return dateB - dateA;
       });
-      
-      // Apply limit manually
-      return meals.slice(0, limitCount);
+
+      return setCached(cacheKey, meals, LOGS_TTL_MS);
     } catch (error) {
       console.error('Error getting user meals:', error);
       return [];
     }
   }
 
-  // Workout Logging
   async logWorkout(userId, workoutData) {
     try {
-      const workoutsRef = collection(db, this.COLLECTIONS.WORKOUT_LOGS);
-      
-      const workout = {
-        userId: userId,
+      const docRef = await addDoc(collection(db, this.COLLECTIONS.WORKOUT_LOGS), {
+        userId,
         ...workoutData,
         loggedAt: serverTimestamp(),
-        createdAt: serverTimestamp()
-      };
-      
-      const docRef = await addDoc(workoutsRef, workout);
-      
-      return { 
-        success: true, 
-        message: 'Workout logged successfully',
-        workoutId: docRef.id
-      };
+        createdAt: serverTimestamp(),
+      });
+      invalidateCache(`workouts:${userId}`);
+      return { success: true, message: 'Workout logged successfully', workoutId: docRef.id };
     } catch (error) {
       console.error('Error logging workout:', error);
       throw new Error('Failed to log workout: ' + error.message);
@@ -150,67 +125,40 @@ class FitnessService {
   }
 
   async getUserWorkouts(userId, limitCount = 50) {
+    const cacheKey = `workouts:${userId}:${limitCount}`;
+    const cached = getCached(cacheKey);
+    if (cached !== undefined) return cached;
+
     try {
-      const workoutsRef = collection(db, this.COLLECTIONS.WORKOUT_LOGS);
-      // Remove the orderBy clause that requires a composite index
       const q = query(
-        workoutsRef,
-        where('userId', '==', userId)
-        // Removed orderBy('loggedAt', 'desc') to avoid index requirement
+        collection(db, this.COLLECTIONS.WORKOUT_LOGS),
+        where('userId', '==', userId),
+        limit(limitCount)
       );
-      
       const querySnapshot = await getDocs(q);
-      const workouts = [];
-      
-      querySnapshot.forEach((doc) => {
-        workouts.push({
-          id: doc.id,
-          ...doc.data()
-        });
-      });
-      
-      // Sort manually in JavaScript instead of using Firestore orderBy
+      const workouts = querySnapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+
       workouts.sort((a, b) => {
-        // Handle cases where loggedAt might not exist
         const dateA = a.loggedAt ? (a.loggedAt.toDate ? a.loggedAt.toDate() : new Date(a.loggedAt)) : new Date(0);
         const dateB = b.loggedAt ? (b.loggedAt.toDate ? b.loggedAt.toDate() : new Date(b.loggedAt)) : new Date(0);
-        return dateB - dateA; // Descending order (newest first)
+        return dateB - dateA;
       });
-      
-      // Apply limit manually
-      return workouts.slice(0, limitCount);
+
+      return setCached(cacheKey, workouts, LOGS_TTL_MS);
     } catch (error) {
       console.error('Error getting user workouts:', error);
       return [];
     }
   }
 
-  // User Goals Management
   async saveUserGoals(userId, goalsData) {
     try {
-      const goalsRef = doc(db, this.COLLECTIONS.USER_GOALS, userId);
-      
-      // Check if goals exist
-      const goalsSnap = await getDoc(goalsRef);
-      
-      if (goalsSnap.exists()) {
-        // Update existing goals
-        await updateDoc(goalsRef, {
-          ...goalsData,
-          updatedAt: serverTimestamp()
-        });
-        console.log('User goals updated successfully');
-      } else {
-        // Create new goals
-        await setDoc(goalsRef, {
-          userId: userId,
-          ...goalsData,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        });
-        console.log('New user goals created successfully');
-      }
-      
+      await setDoc(
+        doc(db, this.COLLECTIONS.USER_GOALS, userId),
+        { userId, ...goalsData, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      invalidateCache(`goals:${userId}`);
       return { success: true, message: 'Goals saved successfully' };
     } catch (error) {
       console.error('Error saving user goals:', error);
@@ -219,50 +167,30 @@ class FitnessService {
   }
 
   async getUserGoals(userId) {
+    const cacheKey = `goals:${userId}`;
+    const cached = getCached(cacheKey);
+    if (cached !== undefined) return cached;
+
     try {
-      const goalsRef = doc(db, this.COLLECTIONS.USER_GOALS, userId);
-      const goalsSnap = await getDoc(goalsRef);
-      
-      if (!goalsSnap.exists()) {
-        return { success: false, message: 'Goals not found' };
-      }
-      
-      return {
-        success: true,
-        data: goalsSnap.data()
-      };
+      const goalsSnap = await getDoc(doc(db, this.COLLECTIONS.USER_GOALS, userId));
+      const result = goalsSnap.exists()
+        ? { success: true, data: goalsSnap.data() }
+        : { success: false, message: 'Goals not found' };
+      return setCached(cacheKey, result, PROFILE_TTL_MS);
     } catch (error) {
       console.error('Error getting user goals:', error);
       throw new Error('Failed to get goals: ' + error.message);
     }
   }
 
-  // Nutrition Data Management
   async saveNutritionData(userId, nutritionData) {
     try {
-      const nutritionRef = doc(db, this.COLLECTIONS.NUTRITION_DATA, userId);
-      
-      // Check if nutrition data exists
-      const nutritionSnap = await getDoc(nutritionRef);
-      
-      if (nutritionSnap.exists()) {
-        // Update existing nutrition data
-        await updateDoc(nutritionRef, {
-          ...nutritionData,
-          updatedAt: serverTimestamp()
-        });
-        console.log('Nutrition data updated successfully');
-      } else {
-        // Create new nutrition data
-        await setDoc(nutritionRef, {
-          userId: userId,
-          ...nutritionData,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
-        });
-        console.log('New nutrition data created successfully');
-      }
-      
+      await setDoc(
+        doc(db, this.COLLECTIONS.NUTRITION_DATA, userId),
+        { userId, ...nutritionData, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      invalidateCache(`nutrition:${userId}`);
       return { success: true, message: 'Nutrition data saved successfully' };
     } catch (error) {
       console.error('Error saving nutrition data:', error);
@@ -271,79 +199,67 @@ class FitnessService {
   }
 
   async getNutritionData(userId) {
+    const cacheKey = `nutrition:${userId}`;
+    const cached = getCached(cacheKey);
+    if (cached !== undefined) return cached;
+
     try {
-      const nutritionRef = doc(db, this.COLLECTIONS.NUTRITION_DATA, userId);
-      const nutritionSnap = await getDoc(nutritionRef);
-      
-      if (!nutritionSnap.exists()) {
-        return { success: false, message: 'Nutrition data not found' };
-      }
-      
-      return {
-        success: true,
-        data: nutritionSnap.data()
-      };
+      const nutritionSnap = await getDoc(doc(db, this.COLLECTIONS.NUTRITION_DATA, userId));
+      const result = nutritionSnap.exists()
+        ? { success: true, data: nutritionSnap.data() }
+        : { success: false, message: 'Nutrition data not found' };
+      return setCached(cacheKey, result, PROFILE_TTL_MS);
     } catch (error) {
       console.error('Error getting nutrition data:', error);
       throw new Error('Failed to get nutrition data: ' + error.message);
     }
   }
 
-  async deleteMeal(mealId) {
+  async deleteMeal(mealId, userId) {
     if (!mealId) throw new Error('mealId is required');
     await deleteDoc(doc(db, this.COLLECTIONS.MEAL_LOGS, mealId));
+    invalidateCache(userId ? `meals:${userId}` : 'meals:');
     return { success: true };
   }
 
-  async deleteWorkout(workoutId) {
+  async deleteWorkout(workoutId, userId) {
     if (!workoutId) throw new Error('workoutId is required');
     await deleteDoc(doc(db, this.COLLECTIONS.WORKOUT_LOGS, workoutId));
+    invalidateCache(userId ? `workouts:${userId}` : 'workouts:');
     return { success: true };
   }
 
-  // Calculate BMR (Basal Metabolic Rate) — accepts weight or currentWeight
   calculateBMR(profile) {
     const { age, gender, height } = profile || {};
     const weight = (profile && (profile.weight || profile.currentWeight)) || 0;
-    
     if (!age || !gender || !height || !weight) return 2200;
-
-    if (gender === 'male') {
-      return Math.round(10 * weight + 6.25 * height - 5 * age + 5);
-    }
-    if (gender === 'female') {
-      return Math.round(10 * weight + 6.25 * height - 5 * age - 161);
-    }
-    // Neutral midpoint for non-binary / unspecified gender
+    if (gender === 'male') return Math.round(10 * weight + 6.25 * height - 5 * age + 5);
+    if (gender === 'female') return Math.round(10 * weight + 6.25 * height - 5 * age - 161);
     return Math.round(10 * weight + 6.25 * height - 5 * age - 78);
   }
 
-  // Calculate TDEE (Total Daily Energy Expenditure)
   calculateTDEE(bmr, activityLevel) {
     const activityMultipliers = {
       sedentary: 1.2,
       light: 1.375,
       moderate: 1.55,
       active: 1.725,
-      veryActive: 1.9
+      veryActive: 1.9,
     };
-    
     return bmr * (activityMultipliers[activityLevel] || 1.2);
   }
 
-  // Calculate daily calorie needs based on goals
   calculateCalorieNeeds(tdee, goal) {
     switch (goal) {
       case 'lose':
-        return tdee - 500; // 500 calorie deficit for weight loss
+        return tdee - 500;
       case 'gain':
-        return tdee + 500; // 500 calorie surplus for muscle gain
+        return tdee + 500;
       default:
-        return tdee; // maintenance
+        return tdee;
     }
   }
 }
 
-// Export singleton instance
 const fitnessService = new FitnessService();
 export default fitnessService;

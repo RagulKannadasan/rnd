@@ -94,8 +94,8 @@ const Payments = () => {
 
   // Function to fetch user details by ID
   const fetchUserDetailsById = useCallback(async (userId) => {
-    // Check cache first
-    if (userCache[userId]) {
+    // Check cache first (including negative cache entries marked null)
+    if (Object.prototype.hasOwnProperty.call(userCache, userId)) {
       return userCache[userId];
     }
     
@@ -121,17 +121,23 @@ const Payments = () => {
       
       if (userDoc.exists()) {
         const userData = userDoc.data();
-        // Cache the result
-        setUserCache(prev => ({
+        setUserCache((prev) => ({
           ...prev,
-          [userId]: userData
+          [userId]: userData,
         }));
         return userData;
-      } else {
-        console.log('User not found for ID:', userId);
       }
+      // Negatively cache missing users so we never loop getDoc calls
+      setUserCache((prev) => ({
+        ...prev,
+        [userId]: null,
+      }));
     } catch (error) {
       console.error('Error fetching user details for ID:', userId, error);
+      setUserCache((prev) => ({
+        ...prev,
+        [userId]: null,
+      }));
     }
     return null;
   }, [userCache]);
@@ -174,20 +180,15 @@ const Payments = () => {
   // Fetch user details for each payment
   useEffect(() => {
     const fetchUserDetails = async () => {
-      // Find all payments that have userId but no cached user details
-      const paymentsWithoutUser = payments.filter(payment => {
-        const userId = payment.userId;
-        const hasId = !!userId;
-        const isCached = hasId && userCache[userId];
-        return hasId && !isCached;
-      });
-      
-      // Fetch details for each user
-      for (const payment of paymentsWithoutUser) {
-        const userId = payment.userId;
-        if (userId) {
-          await fetchUserDetailsById(userId);
-        }
+      const uniqueIds = Array.from(
+        new Set(
+          payments
+            .map((p) => p.userId)
+            .filter((uid) => !!uid && !Object.prototype.hasOwnProperty.call(userCache, uid))
+        )
+      );
+      for (const userId of uniqueIds) {
+        await fetchUserDetailsById(userId);
       }
     };
     

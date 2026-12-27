@@ -19,43 +19,24 @@ const SWIPEABLE_ROUTES = [
 
 const TabManager = () => {
   const location = useLocation();
-  // Initialize with the current path if it's a tab, otherwise start empty
-  const initialTabs = new Set(
-    SWIPEABLE_ROUTES.includes(location.pathname) ? [location.pathname] : []
+  // Mount ONLY the active tab on first visit — avoids firing Firestore reads & listeners for unvisited tabs
+  const [mountedTabs, setMountedTabs] = useState(
+    () => new Set(SWIPEABLE_ROUTES.includes(location.pathname) ? [location.pathname] : [])
   );
-  
-  const [mountedTabs, setMountedTabs] = useState(initialTabs);
 
-  // Queue mounting remaining tabs once after entering any swipeable route
+  // Lazily add each tab only when the user navigates to it; keep visited tabs mounted for instant swiping
   useEffect(() => {
-    if (!SWIPEABLE_ROUTES.includes(location.pathname)) return undefined;
+    if (!SWIPEABLE_ROUTES.includes(location.pathname)) return;
     setMountedTabs((prev) => {
       if (prev.has(location.pathname)) return prev;
       const next = new Set(prev);
       next.add(location.pathname);
       return next;
     });
-
-    const tabsToMount = SWIPEABLE_ROUTES.filter((path) => path !== location.pathname);
-    const timerIds = tabsToMount.map((path, index) =>
-      setTimeout(() => {
-        setMountedTabs((prev) => {
-          if (prev.has(path)) return prev;
-          const next = new Set(prev);
-          next.add(path);
-          return next;
-        });
-      }, 1800 + index * 800)
-    );
-
-    return () => {
-      timerIds.forEach((id) => clearTimeout(id));
-    };
   }, [location.pathname]);
 
   const activeIndex = SWIPEABLE_ROUTES.indexOf(location.pathname);
 
-  // Render nothing if we are not on a swipeable route
   if (activeIndex === -1) {
     return null;
   }
@@ -63,12 +44,9 @@ const TabManager = () => {
   const getTabStyle = (path) => {
     const tabIndex = SWIPEABLE_ROUTES.indexOf(path);
     let translate = '0%';
-    
     if (tabIndex < activeIndex) translate = '-100%';
     if (tabIndex > activeIndex) translate = '100%';
-    
-    // Only keep the active and immediately adjacent tabs visible to the browser rendering engine 
-    // to improve performance, but don't use display: none so they can animate out.
+
     const isVisible = Math.abs(tabIndex - activeIndex) <= 1;
 
     return {
@@ -82,7 +60,7 @@ const TabManager = () => {
       transform: `translateX(${translate})`,
       transition: 'transform 0.35s cubic-bezier(0.15, 0.3, 0.25, 1)',
       visibility: isVisible ? 'visible' : 'hidden',
-      WebkitOverflowScrolling: 'touch' // Smooth scrolling on iOS
+      WebkitOverflowScrolling: 'touch'
     };
   };
 

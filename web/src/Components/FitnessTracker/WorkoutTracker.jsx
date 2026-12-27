@@ -200,7 +200,7 @@ const WorkoutTracker = ({ user, onSwitchToDashboard }) => {
 
   const deleteWorkout = async (workoutId) => {
     try {
-      await fitnessService.deleteWorkout(workoutId);
+      await fitnessService.deleteWorkout(workoutId, user?.uid);
       setWorkouts((prev) => prev.filter((workout) => workout.id !== workoutId));
       setMessage('Workout deleted successfully!');
       window.dispatchEvent(new CustomEvent('workoutDeleted', { detail: { userId: user.uid } }));

@@ -202,7 +202,7 @@ const MealTracker = ({ user }) => {
 
   const deleteMeal = async (mealId) => {
     try {
-      await fitnessService.deleteMeal(mealId);
+      await fitnessService.deleteMeal(mealId, user?.uid);
       setMeals((prev) => prev.filter((meal) => meal.id !== mealId));
       setMessage('Meal deleted successfully!');
       window.dispatchEvent(new CustomEvent('mealDeleted', { detail: { userId: user.uid } }));

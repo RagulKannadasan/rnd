@@ -1,6 +1,11 @@
 import { initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 
 const REQUIRED_ENV = [
@@ -32,7 +37,17 @@ let storage = null;
 if (missingFirebaseEnvVars.length === 0) {
   app = initializeApp(firebaseConfig);
   auth = getAuth(app);
-  db = getFirestore(app);
+  try {
+    // Persistent multi-tab IndexedDB cache drastically reduces repeat Firestore reads and speeds up navigation
+    db = initializeFirestore(app, {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    });
+  } catch {
+    // Fallback cleanly in environments without IndexedDB (e.g. restricted private windows)
+    db = getFirestore(app);
+  }
   storage = getStorage(app);
 } else {
   console.error('Missing required Firebase environment variables:', missingFirebaseEnvVars.join(', '));
