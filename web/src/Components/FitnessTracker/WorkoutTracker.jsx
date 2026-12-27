@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import fitnessService from '../../services/fitnessService';
+import { getApiUrl } from '../../services/apiConfig';
 
 const WorkoutTracker = ({ user, onSwitchToDashboard }) => {
   const [workouts, setWorkouts] = useState([]);
@@ -99,27 +100,19 @@ const WorkoutTracker = ({ user, onSwitchToDashboard }) => {
         activityLevel: profile.activityLevel || 'moderate'
       };
       
-      // DeepSeek API configuration
-      const apiKey = 'sk-1116ca52ef05484c83f0b8b3603f7ad0'; // Your DeepSeek API key
-      const apiUrl = 'https://api.deepseek.com/v1/chat/completions';
-      
-      const response = await fetch(apiUrl, {
+      const response = await fetch(getApiUrl('/api/ai/calories'), {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-         'Authorization': `Bearer ${apiKey}`
-
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          model: "deepseek-chat",
-          messages: [
-            {
-              role: "user",
-              content: `Calculate approximate calories burned for a ${userData.age}-year-old ${userData.gender} weighing ${userData.weight}kg and ${userData.height}cm tall doing ${workoutName} (${workoutType}) for ${duration} minutes. Return only a number representing total calories burned.`
-            }
-          ],
-          temperature: 0.3,
-          max_tokens: 50
+          workoutName,
+          workoutType,
+          duration,
+          age: userData.age,
+          weight: userData.weight,
+          height: userData.height,
+          gender: userData.gender
         })
       });
       
@@ -128,11 +121,7 @@ const WorkoutTracker = ({ user, onSwitchToDashboard }) => {
       }
       
       const data = await response.json();
-      const caloriesInfo = data.choices[0].message.content.trim();
-      
-      // Extract number from response
-      const caloriesMatch = caloriesInfo.match(/\d+/);
-      const calories = caloriesMatch ? parseInt(caloriesMatch[0]) : 0;
+      const calories = parseInt(data.calories, 10) || 0;
       
       if (calories > 0) {
         setNewWorkout(prev => ({

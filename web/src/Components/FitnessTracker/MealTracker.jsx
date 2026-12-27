@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import fitnessService from '../../services/fitnessService';
+import { getApiUrl } from '../../services/apiConfig';
 
 const MealTracker = ({ user }) => {
   const [meals, setMeals] = useState([]);
@@ -48,53 +49,21 @@ const MealTracker = ({ user }) => {
     setMessage('');
     
     try {
-      // DeepSeek API configuration
-      const apiKey = 'sk-1116ca52ef05484c83f0b8b3603f7ad0'; // Your DeepSeek API key
-      const apiUrl = 'https://api.deepseek.com/v1/chat/completions';
-      
-      const response = await fetch(apiUrl, {
+      const response = await fetch(getApiUrl('/api/ai/nutrition'), {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiKey}`
+          'Content-Type': 'application/json'
         },
-        body: JSON.stringify({
-          model: "deepseek-chat",
-          messages: [
-            {
-              role: "user",
-              content: `Given a food name, return approximate nutrition facts per 100 grams in strict JSON format with keys: food, calories, protein_g, carbs_g, fat_g. Only return valid JSON without any markdown formatting. Food: ${foodName}`
-            }
-          ],
-          temperature: 0.1,
-          max_tokens: 200
-        })
+        body: JSON.stringify({ foodName })
       });
       
       if (!response.ok) {
         throw new Error(`API request failed with status ${response.status}`);
       }
       
-      const data = await response.json();
-      const nutritionInfo = data.choices[0].message.content.trim();
+      const nutritionData = await response.json();
       
-      // Clean the response to remove any markdown formatting
-      let cleanedNutritionInfo = nutritionInfo;
-      if (cleanedNutritionInfo.startsWith('```json')) {
-        cleanedNutritionInfo = cleanedNutritionInfo.substring(7);
-      }
-      if (cleanedNutritionInfo.startsWith('```')) {
-        cleanedNutritionInfo = cleanedNutritionInfo.substring(3);
-      }
-      if (cleanedNutritionInfo.endsWith('```')) {
-        cleanedNutritionInfo = cleanedNutritionInfo.slice(0, -3);
-      }
-      cleanedNutritionInfo = cleanedNutritionInfo.trim();
-      
-      // Try to parse the JSON response
       try {
-        const nutritionData = JSON.parse(cleanedNutritionInfo);
-        
         // More accurate conversion factors for different units (based on 100g reference)
         // Updated to be more realistic for common foods
         const conversionFactors = {
@@ -155,7 +124,6 @@ const MealTracker = ({ user }) => {
         setMessage(`Nutrition facts for ${nutritionData.food} (${quantity} ${unitDisplay}) fetched successfully!`);
       } catch (parseError) {
         console.error('Error parsing nutrition data:', parseError);
-        console.error('Raw nutrition info:', nutritionInfo);
         setMessage('Failed to parse nutrition data. Please try again.');
       }
     } catch (error) {

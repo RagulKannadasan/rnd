@@ -17,20 +17,23 @@ const isDevelopment = () => {
 
 // Determine the correct API base URL based on environment
 export const getApiBaseUrl = () => {
+  // Explicit override always wins (useful for local dev or external API)
+  if (process.env.REACT_APP_API_BASE_URL) {
+    return process.env.REACT_APP_API_BASE_URL.replace(/\/+$/, '');
+  }
+
   // In development, check if we're on a local network
   if (isDevelopment()) {
     // If we're accessing from a local network IP, use that IP for the backend
-    if (window.location.hostname.startsWith('192.168.')) {
-      // Use the same IP as the frontend but with backend port
+    if (typeof window !== 'undefined' && window.location.hostname.startsWith('192.168.')) {
       return `http://${window.location.hostname}:5003`;
     }
     // Otherwise, use localhost for local development
     return 'http://localhost:5003';
   }
   
-  // In production (Netlify), use the Render backend URL
-  // Make sure to replace this with your actual Render backend URL
-  return process.env.REACT_APP_API_BASE_URL || 'https://run-development-eeo1.onrender.com';
+  // In production (Vercel), use same-origin /api serverless functions
+  return '';
 };
 
 // Get the full API URL for a specific endpoint
