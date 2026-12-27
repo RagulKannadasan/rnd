@@ -11,6 +11,8 @@ import { formatDate, toDate } from '../../utils/dateUtils';
 import PaymentButton from './PaymentButton';
 import './Payments.css';
 
+const PAYMENTS_ENABLED = process.env.REACT_APP_PAYMENTS_ENABLED === 'true';
+
 const Payments = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -479,7 +481,7 @@ const Payments = () => {
                     {processing ? 'Confirming...' : 'Claim Your Free Trial'}
                   </button>
                 </div>
-              ) : (
+              ) : PAYMENTS_ENABLED ? (
                 <div className="razorpay-payment-section">
                   <p>Complete your payment of ₹{Number.isFinite(Number(event.price)) && Number(event.price) > 0 ? Number(event.price) : 99} using Razorpay:</p>
                   <PaymentButton
@@ -492,6 +494,17 @@ const Payments = () => {
                   <div className="payment-security-note">
                     <p>🔒 Secure payment processing powered by Razorpay</p>
                   </div>
+                </div>
+              ) : (
+                <div className="razorpay-payment-section">
+                  <p>Online payments are temporarily disabled. Please check back soon or reach out on Instagram to reserve your spot.</p>
+                  <button
+                    onClick={() => navigate('/events')}
+                    className="back-btn"
+                    type="button"
+                  >
+                    ← Back to Events
+                  </button>
                 </div>
               )}
             </div>

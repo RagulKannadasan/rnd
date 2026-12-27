@@ -56,6 +56,8 @@ const verifyPaymentSignature = async (response, orderId) => {
   return verificationResult;
 };
 
+const PAYMENTS_ENABLED = process.env.REACT_APP_PAYMENTS_ENABLED === 'true';
+
 const PaymentButton = ({ amount, eventName, eventId, onPaymentSuccess, onPaymentFailure }) => {
   const [loading, setLoading] = useState(false);
   const [isPressed, setIsPressed] = useState(false);
@@ -63,6 +65,7 @@ const PaymentButton = ({ amount, eventName, eventId, onPaymentSuccess, onPayment
   const mountedRef = useRef(true);
 
   useEffect(() => {
+    if (!PAYMENTS_ENABLED) return undefined;
     mountedRef.current = true;
     ensureRazorpayLoaded().then((loaded) => {
       if (mountedRef.current) setRazorpayLoaded(loaded);
@@ -71,6 +74,22 @@ const PaymentButton = ({ amount, eventName, eventId, onPaymentSuccess, onPayment
       mountedRef.current = false;
     };
   }, []);
+
+  if (!PAYMENTS_ENABLED) {
+    return (
+      <button
+        type="button"
+        className="payment-button enhanced"
+        disabled
+        style={{ opacity: 0.65, cursor: 'not-allowed' }}
+      >
+        <div className="button-content">
+          <FaLock className="lock-icon" />
+          <span>Payments Temporarily Unavailable</span>
+        </div>
+      </button>
+    );
+  }
 
   const loadRazorpay = async () => {
     if (loading) return;

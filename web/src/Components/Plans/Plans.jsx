@@ -37,6 +37,8 @@ const isBookingWithinCurrentWeek = (bookingDate) => {
   return bookingTime >= fiveDaysAgo && bookingTime <= today;
 };
 
+const PAYMENTS_ENABLED = process.env.REACT_APP_PAYMENTS_ENABLED === 'true';
+
 const Plans = ({ isEmbedded = false }) => {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState(null);
@@ -572,6 +574,11 @@ const Plans = ({ isEmbedded = false }) => {
 
   const handlePayNow = (plan) => {
     const isOnDashboard = isEmbedded;
+
+    if (!plan.freeTrial && !PAYMENTS_ENABLED) {
+      showNotification('Online payments are temporarily disabled. Please try the Free Trial or check back soon.', 'info');
+      return;
+    }
     
     // If user is eligible for free trial and trying to pay for a paid plan, show notification
     if (isEligibleForFreeTrial && !plan.freeTrial) {
@@ -779,18 +786,19 @@ const Plans = ({ isEmbedded = false }) => {
               
               <div className="plan-footer">
                 <button
-                  className={`cta-button ${plan.freeTrial ? 'free-trial' : ''} ${plan.popular ? 'popular-btn' : ''} ${(plan.freeTrial && (isCheckingFreeTrial || !isEligibleForFreeTrial || isProcessingFreeTrial)) ? 'disabled' : ''} ${(!plan.freeTrial && (hasBookedRecently(plan.name) || ((purchasedPlan && purchasedPlan !== 'Free Trial')) || hasBookedThisWeek)) ? 'disabled' : ''}`}
+                  className={`cta-button ${plan.freeTrial ? 'free-trial' : ''} ${plan.popular ? 'popular-btn' : ''} ${(plan.freeTrial && (isCheckingFreeTrial || !isEligibleForFreeTrial || isProcessingFreeTrial)) ? 'disabled' : ''} ${(!plan.freeTrial && (!PAYMENTS_ENABLED || hasBookedRecently(plan.name) || ((purchasedPlan && purchasedPlan !== 'Free Trial')) || hasBookedThisWeek)) ? 'disabled' : ''}`}
                   onClick={() => handlePayNow(plan)}
-                  disabled={((plan.freeTrial && (isCheckingFreeTrial || !isEligibleForFreeTrial || isProcessingFreeTrial)) || (!plan.freeTrial && (hasBookedRecently(plan.name) || ((purchasedPlan && purchasedPlan !== 'Free Trial')) || hasBookedThisWeek)))}
+                  disabled={((plan.freeTrial && (isCheckingFreeTrial || !isEligibleForFreeTrial || isProcessingFreeTrial)) || (!plan.freeTrial && (!PAYMENTS_ENABLED || hasBookedRecently(plan.name) || ((purchasedPlan && purchasedPlan !== 'Free Trial')) || hasBookedThisWeek)))}
                 >
                   <span className="button-text">
-                    {plan.freeTrial ? (isEligibleForFreeTrial ? "Start Free Trial" : "Already Claimed") : 
-                     (hasBookedThisWeek ? 
+                    {plan.freeTrial ? (isEligibleForFreeTrial ? "Start Free Trial" : "Already Claimed") :
+                     !PAYMENTS_ENABLED ? "Coming Soon" :
+                     (hasBookedThisWeek ?
                        (hasBookedMonthlyRecently() ? "Booked for a month" : "Booked for this week") :
-                      ((purchasedPlan && purchasedPlan !== 'Free Trial') ? 
-                        (hasBookedMonthlyRecently() ? "Booked for a month" : "Booked for this week") : 
-                        (hasBookedRecently(plan.name) ? 
-                          (plan.name === 'Monthly Membership' ? "Booked for a month" : "Booked for this week") : 
+                      ((purchasedPlan && purchasedPlan !== 'Free Trial') ?
+                        (hasBookedMonthlyRecently() ? "Booked for a month" : "Booked for this week") :
+                        (hasBookedRecently(plan.name) ?
+                          (plan.name === 'Monthly Membership' ? "Booked for a month" : "Booked for this week") :
                           "Choose Plan")))}
                   </span>
                   <div className="button-arrow">→</div>
